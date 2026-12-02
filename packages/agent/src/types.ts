@@ -29,6 +29,8 @@ export interface ToolContext {
   idempotencyKey: string;
   /** Who asked: shown in notes and on approvals. */
   actor: "agent" | "staff" | "mcp";
+  /** Set when an approved pending action executes, so refunds and credits link back to it (D4). */
+  pendingActionId?: string | null;
 }
 
 /** What a guarded tool shows on the approval card before anything happens. */

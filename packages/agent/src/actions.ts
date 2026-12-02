@@ -141,6 +141,7 @@ async function execute(db: Database, action: PendingAction, input: DecideActionI
     storeId: action.storeId,
     now: input.now,
     idempotencyKey: action.id,
+    pendingActionId: action.id,
     actor: input.actor ?? (action.source === "mcp" ? "mcp" : "staff"),
   };
   let result: unknown;
