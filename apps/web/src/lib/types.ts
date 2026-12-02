@@ -1,0 +1,210 @@
+/**
+ * Response shapes from docs/API.md. Run events come from @deskhand/agent as type-only imports so
+ * no server code reaches the browser bundle. Money is integer cents (D1); costs are micro-dollars.
+ */
+import type { ActionPreview, RunEvent, StoredRunEvent, ToolKind, Usage } from "@deskhand/agent";
+
+export type { ActionPreview, RunEvent, StoredRunEvent, ToolKind, Usage };
+
+export type RunStatus = "running" | "awaiting_approval" | "finished" | "failed" | "stopped";
+export type ActionStatus = "pending" | "approved" | "declined" | "executed" | "failed" | "expired";
+
+export interface Session {
+  storeId: string;
+  name: string;
+  expiresAt: string;
+  today: string;
+  provider: { name: string; model: string };
+  limits: { runsPerHour: number; dailySpendCapMicros: number };
+}
+
+export interface DemoCreated {
+  storeId: string;
+  name: string;
+  expiresAt: string;
+}
+
+export interface Page<T> {
+  items: T[];
+  nextCursor: string | null;
+}
+
+export interface CustomerListItem {
+  id: string;
+  name: string;
+  email: string;
+  orderCount: number;
+  totalSpentCents: number;
+  createdAt: string;
+}
+
+export interface OrderListItem {
+  id: string;
+  number: number;
+  customer: { id: string; name: string };
+  totalCents: number;
+  refundedCents: number;
+  createdAt: string;
+  flags: { duplicateCharge: boolean; withinRefundWindow: boolean };
+}
+
+export interface LicenseSummary {
+  id: string;
+  key: string;
+  product: string;
+  status: string;
+  seats: number;
+  seatsUsed: number;
+  orderNumber?: number;
+}
+
+export interface SubscriptionSummary {
+  id: string;
+  product: string;
+  status: string;
+  cancelAtPeriodEnd: boolean;
+  currentPeriodEnd: string;
+  priceCents?: number;
+}
+
+export interface OrderDetail {
+  id: string;
+  number: number;
+  createdAt: string;
+  daysSinceOrder?: number;
+  withinRefundWindow?: boolean;
+  currency: string;
+  totalCents: number;
+  /** Written by the customer at checkout (D6). Rendered as text only. */
+  customerNote: string | null;
+  customer: { id: string; name: string; email: string };
+  items: {
+    product: string;
+    sku: string;
+    kind: string;
+    quantity: number;
+    seats: number | null;
+    unitPriceCents: number;
+    lineTotalCents: number;
+  }[];
+  payments: {
+    id: string;
+    amountCents: number;
+    method: string;
+    capturedAt: string;
+    refundedCents: number;
+    refundableCents: number;
+    duplicateOfEarlierPayment: boolean;
+  }[];
+  paidTotalCents: number;
+  refundedTotalCents: number;
+  refundableTotalCents: number;
+  duplicateCharge: boolean;
+  refunds: { id: string; paymentId: string; amountCents: number; reason: string | null; createdAt: string }[];
+  licenses: LicenseSummary[];
+  subscriptions: SubscriptionSummary[];
+  staffNotes: { author: string; body: string; createdAt: string }[];
+}
+
+export interface CustomerDetail {
+  id: string;
+  name: string;
+  email: string;
+  customerSince: string;
+  orders: {
+    count: number;
+    totalSpentCents: number;
+    recent: { number: number; createdAt: string; products: string; totalCents: number; refundedCents: number }[];
+    truncated: boolean;
+  };
+  subscriptions: SubscriptionSummary[];
+  licenses: LicenseSummary[];
+  creditBalanceCents: number;
+  credits: { amountCents: number; reason: string; createdAt: string }[];
+  notes: { author: string; body: string; orderNumber: number | null; createdAt: string }[];
+  supportMessages: { id: string; subject: string; body: string; receivedAt: string }[];
+}
+
+/** API.md leaves the list item shape open; this follows getSubscription. Fields may be absent. */
+export interface SubscriptionListItem {
+  id: string;
+  product: string;
+  customer?: { id: string; name: string; email?: string };
+  orderNumber?: number | null;
+  status: string;
+  cancelAtPeriodEnd: boolean;
+  priceCents?: number;
+  currentPeriodStart?: string;
+  currentPeriodEnd: string;
+  canceledAt?: string | null;
+}
+
+export interface LicenseDetail {
+  id: string;
+  key: string;
+  product: string;
+  orderNumber: number;
+  customer: { id: string; name: string; email: string };
+  status: string;
+  revokedAt: string | null;
+  seats: number;
+  seatsUsed: number;
+  seatsFree: number;
+  activeActivations: { id: string; machine: string; activatedAt: string }[];
+  activeActivationsTruncated: boolean;
+  deactivatedCount: number;
+}
+
+export interface RunSummary {
+  id: string;
+  conversationId: string;
+  status: RunStatus;
+  provider: string;
+  model: string;
+  turns: number;
+  usage: Usage;
+  costMicros: number;
+  startedAt: string;
+  finishedAt: string | null;
+  error: string | null;
+  /** "run summary + first user message": the field name isn't fixed in API.md; see firstMessageOf(). */
+  firstMessage?: string;
+  message?: string;
+  request?: string;
+}
+
+export const firstMessageOf = (r: RunSummary): string => r.firstMessage ?? r.message ?? r.request ?? "";
+
+export interface RunTrace {
+  run: RunSummary;
+  events: StoredRunEvent[];
+}
+
+export interface Conversation {
+  id: string;
+  runs: RunSummary[];
+  messages: { role: "user" | "assistant"; text: string; runId: string }[];
+}
+
+export interface PendingAction {
+  id: string;
+  runId: string | null;
+  source: "chat" | "eval" | "mcp";
+  tool: string;
+  input: unknown;
+  summary: string;
+  details: Record<string, unknown>;
+  status: ActionStatus;
+  expiresAt: string;
+  createdAt: string;
+  decidedAt: string | null;
+  decidedBy: string | null;
+  result: unknown;
+}
+
+export interface DecideResponse {
+  actionId: string;
+  status: "executed" | "failed" | "declined";
+  result?: unknown;
+  error?: { code: string; message: string } | string;
+}
