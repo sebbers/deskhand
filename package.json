@@ -1,0 +1,35 @@
+{
+  "name": "deskhand",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/*",
+    "apps/*",
+    "evals"
+  ],
+  "scripts": {
+    "typecheck": "tsc -b",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "test": "vitest run",
+    "dev:api": "npm run dev -w @deskhand/api",
+    "dev:web": "npm run dev -w @deskhand/web",
+    "db:migrate": "npm run migrate -w @deskhand/store",
+    "db:seed": "npm run seed -w @deskhand/store",
+    "eval": "npm run eval -w @deskhand/evals --"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.39.5",
+    "@types/node": "^22.20.7",
+    "eslint": "^9.39.5",
+    "globals": "^17.15.0",
+    "prettier": "^3.10.1",
+    "typescript": "5.9",
+    "typescript-eslint": "^8.74.0",
+    "vitest": "3.2"
+  }
+}

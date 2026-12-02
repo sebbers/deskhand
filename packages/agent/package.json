@@ -1,0 +1,15 @@
+{
+  "name": "@deskhand/agent",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.16",
+    "@deskhand/store": "*",
+    "openai": "^7.68",
+    "zod": "^4.6"
+  }
+}
