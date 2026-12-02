@@ -1,2 +1,4 @@
 import { defineConfig } from "vitest/config";
-export default defineConfig({ test: { projects: ["packages/*"], testTimeout: 20_000, hookTimeout: 30_000 } });
+export default defineConfig({
+  test: { projects: ["packages/*", "apps/web"], testTimeout: 20_000, hookTimeout: 30_000 },
+});
