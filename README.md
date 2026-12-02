@@ -1,8 +1,76 @@
 # Deskhand
 
-A store admin with a built-in support agent, an MCP server and an eval suite. Work in progress.
+A store admin with a support agent built in. Staff ask in plain English ("refund order 1042 but keep her
+license active", "why was this customer charged twice?"). The agent looks things up with read tools and
+proposes changes with write tools. Anything that moves money or takes something away waits for a person to
+approve it. The same tools are served over MCP, and an eval suite measures how well a model does the job.
 
-Written by coding agents (Claude Code) and checked by its test suite. See docs/SPEC.md.
+The store is **Fieldmark Type**, a fictional type foundry selling desktop font licenses and yearly web-font
+subscriptions. Every customer, order and name in the seed data is invented.
+
+Built by coding agents (Claude Code) and checked by its test suite and eval harness. The requirements it was
+built against are in [docs/SPEC.md](docs/SPEC.md) (D1–D13); code comments cite the requirement they enforce.
+
+## What's in it
+
+- **Agent loop on the raw model APIs**, not a framework: one tool catalog (15 tools: 7 read, 3 write,
+  5 guarded) adapted to Anthropic tools, OpenAI function tools and MCP from the same zod schemas (D7).
+- **Guarded actions need a human.** Refunds, cancellations, license revocations, credits and seat changes
+  never execute from a model call: they create a pending action with a preview, the run pauses on an
+  approval card, and approving executes exactly the stored input (D4). Over MCP the same tools return a
+  short-lived confirmation token that a separate `confirm_action` call must redeem (D10).
+- **Money correctness.** Integer cents end to end (D1); refunds can never exceed what was captured, enforced
+  in one transaction with the payment row locked (D2); every write takes an idempotency key (D3).
+- **Prompt-injection handling.** Customer-written text (order notes, support messages, names) comes back
+  from tools wrapped as untrusted data (D6), and the eval suite plants injections in it.
+- **Streaming and traces.** Runs stream to the browser over SSE and resume after a reconnect (D12). Every
+  turn and tool call is traced: tokens, cost in integer micro-dollars, latency, approval outcome (D8).
+- **Bounded runs.** Max turns, max output tokens, a daily spend cap checked before every model call, and
+  per-session rate limits on the public demo (D9).
+- **Isolated stores.** Every row carries a `store_id`; each demo visitor and each eval task gets a freshly
+  seeded store (D13).
+
+## Evals
+
+30 tasks in 7 categories: lookups, single actions, multi-step requests, store-policy calls, ambiguous
+requests (the right answer is a clarifying question), impossible requests, and injection attempts. Checks
+diff the store before and after (exactly these refunds, credits and license changes, nothing else) and
+inspect the trajectory (which approvals were requested, which tools were called, what the reply says).
+Reports give pass@1 and pass^k per category with a Wilson interval, plus cost and latency per task.
+
+What has been measured so far, with no model involved (free, and what CI runs):
+
+| Run | Result |
+|---|---|
+| Reference trajectories on the scripted fake model | 30 / 30 tasks pass |
+| Deliberately wrong trajectories (24 tasks have one) | 24 / 24 caught by the checks |
+
+That proves the tasks are passable and the checks have teeth. It says nothing about a model yet: real-model
+runs cost money and are made with your own key, `npm run eval -- --provider anthropic --model <id> --k 3`
+(the harness prints a worst-case cost and asks first). See [evals/README.md](evals/README.md).
+
+## Layout
+
+| Path | What |
+|---|---|
+| `packages/store` | Postgres schema, migrations, store services, deterministic seed |
+| `packages/agent` | Tool catalog, providers (Anthropic, OpenAI, fake), loop, approvals, traces, budget |
+| `apps/api` | Fastify API: runs over SSE, approvals, demo sessions, MCP server (HTTP and stdio) |
+| `apps/web` | React admin with the agent panel, approval cards and trace viewer |
+| `evals` | Tasks, runner, checks, reports |
+
+TypeScript throughout, Postgres 17, 193 tests (`npm test`), CI on every push.
+
+## Run it locally
+
+```sh
+npm ci
+npm run db:migrate && npm run db:seed       # Postgres at DATABASE_URL (default localhost:5434/deskhand)
+DESKHAND_PROVIDER=fake npm run dev:api      # no model key needed; scripted "rehearsal" replies
+npm run dev:web                             # http://localhost:5290
+```
+
+Set `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` (see `.env.example`) and `DESKHAND_PROVIDER` to use a real model.
 
 ## API server (apps/api)
 
