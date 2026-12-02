@@ -14,11 +14,11 @@ export default tseslint.config(
         "error",
         {
           selector: "CallExpression[callee.name='parseFloat']",
-          message: "Money is integer cents (C1). Use parseCents from @tally/shared.",
+          message: "Money is integer cents (D1). Parse money as integer cents, never floats.",
         },
         {
           selector: "CallExpression[callee.property.name='toFixed']",
-          message: "Money is integer cents (C1). Use formatCents from @tally/shared.",
+          message: "Money is integer cents (D1). Use formatCents from @deskhand/store.",
         },
       ],
     },
