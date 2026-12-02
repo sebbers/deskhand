@@ -41,6 +41,8 @@ export interface CreatePendingActionInput {
   /** Already validated with the tool's schema. */
   input: unknown;
   summary: string;
+  /** ActionPreview.details, stored for the approvals list. */
+  details?: Record<string, unknown> | null;
   now: Date;
   ttlMs?: number;
   /** MCP: issue a confirmation token. */
@@ -70,6 +72,7 @@ export async function createPendingAction(
     tool: input.tool,
     input: input.input,
     summary: input.summary,
+    details: input.details ?? null,
     expiresAt,
     tokenHash: token ? hashToken(token) : null,
   });

@@ -331,6 +331,7 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunResult> {
       tool: tool.name,
       input,
       summary: preview.summary,
+      details: preview.details,
       now: ctx.now,
       ttlMs: opts.actionTtlMs,
     });

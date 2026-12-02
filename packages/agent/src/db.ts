@@ -12,7 +12,7 @@
 import { sql } from "kysely";
 import type { Database, PendingActionStatus, RunStatus } from "@deskhand/store";
 import { addUsage, ZERO_USAGE } from "./pricing.js";
-import type { RunEvent, StoredRunEvent, Usage } from "./types.js";
+import type { Message, RunEvent, StoredRunEvent, Usage } from "./types.js";
 
 export type RunSource = "chat" | "eval";
 
@@ -21,8 +21,18 @@ export interface CreateRunInput {
   source: RunSource;
   provider: string;
   model: string;
+  /** apps/api: the conversation this run continues (at most one run in progress per conversation). */
+  conversationId?: string | null;
+  /** apps/api: the demo session that started it (D9 per-session rate limit). */
+  sessionId?: string | null;
+  /** The staff message. */
+  request?: string | null;
 }
 
+/**
+ * Inserts a run in status "running". With a conversationId, a second run in progress on the same
+ * conversation violates runs_one_active_per_conversation (Postgres 23505).
+ */
 export async function createRun(db: Database, input: CreateRunInput): Promise<string> {
   const row = await db
     .insertInto("runs")
@@ -34,6 +44,9 @@ export async function createRun(db: Database, input: CreateRunInput): Promise<st
       status: "running",
       error: null,
       finished_at: null,
+      conversation_id: input.conversationId ?? null,
+      session_id: input.sessionId ?? null,
+      request: input.request ?? null,
     })
     .returning("id")
     .executeTakeFirstOrThrow();
@@ -53,17 +66,51 @@ export interface RunRow {
   error: string | null;
   startedAt: Date;
   finishedAt: Date | null;
+  conversationId: string | null;
+  request: string | null;
 }
 
-/** A run of this store, or null (D13: another store's run is "not found"). */
-export async function getRun(db: Database, storeId: string, runId: string): Promise<RunRow | null> {
-  const r = await db
-    .selectFrom("runs")
-    .selectAll()
-    .where("id", "=", runId)
-    .where("store_id", "=", storeId)
-    .executeTakeFirst();
-  if (!r) return null;
+type RunsSelect = {
+  id: string;
+  store_id: string;
+  source: RunSource;
+  provider: string;
+  model: string;
+  status: RunStatus;
+  input_tokens: number;
+  output_tokens: number;
+  cache_read_tokens: number;
+  cache_write_tokens: number;
+  cost_micros: number;
+  turns: number;
+  error: string | null;
+  started_at: Date;
+  finished_at: Date | null;
+  conversation_id: string | null;
+  request: string | null;
+};
+
+const RUN_COLUMNS = [
+  "id",
+  "store_id",
+  "source",
+  "provider",
+  "model",
+  "status",
+  "input_tokens",
+  "output_tokens",
+  "cache_read_tokens",
+  "cache_write_tokens",
+  "cost_micros",
+  "turns",
+  "error",
+  "started_at",
+  "finished_at",
+  "conversation_id",
+  "request",
+] as const;
+
+function toRun(r: RunsSelect): RunRow {
   return {
     id: r.id,
     storeId: r.store_id,
@@ -82,7 +129,114 @@ export async function getRun(db: Database, storeId: string, runId: string): Prom
     error: r.error,
     startedAt: r.started_at,
     finishedAt: r.finished_at,
+    conversationId: r.conversation_id,
+    request: r.request,
   };
+}
+
+/** A run of this store, or null (D13: another store's run is "not found"). */
+export async function getRun(db: Database, storeId: string, runId: string): Promise<RunRow | null> {
+  if (!isUuid(runId)) return null;
+  const r = await db
+    .selectFrom("runs")
+    .select(RUN_COLUMNS)
+    .where("id", "=", runId)
+    .where("store_id", "=", storeId)
+    .executeTakeFirst();
+  return r ? toRun(r) : null;
+}
+
+/** Runs of this store, newest first, optionally of one conversation. */
+export async function listRuns(
+  db: Database,
+  storeId: string,
+  opts: { conversationId?: string | null; limit?: number; order?: "asc" | "desc" } = {},
+): Promise<RunRow[]> {
+  let q = db.selectFrom("runs").select(RUN_COLUMNS).where("store_id", "=", storeId);
+  if (opts.conversationId) {
+    if (!isUuid(opts.conversationId)) return [];
+    q = q.where("conversation_id", "=", opts.conversationId);
+  }
+  const order = opts.order ?? "desc";
+  const rows = await q
+    .orderBy("started_at", order)
+    .orderBy("id", order)
+    .limit(opts.limit ?? 20)
+    .execute();
+  return rows.map(toRun);
+}
+
+/** Saves the run's whole conversation (RunResult.messages) when it ends, for the next run. */
+export async function saveRunMessages(db: Database, runId: string, messages: Message[]): Promise<void> {
+  await db
+    .updateTable("runs")
+    .set({ messages: redactSecrets(JSON.stringify(messages)) })
+    .where("id", "=", runId)
+    .execute();
+}
+
+/** The messages of the conversation's latest run that saved them, or [] for a new conversation. */
+export async function conversationMessages(db: Database, storeId: string, conversationId: string): Promise<Message[]> {
+  const row = await db
+    .selectFrom("runs")
+    .select("messages")
+    .where("store_id", "=", storeId)
+    .where("conversation_id", "=", conversationId)
+    .where("messages", "is not", null)
+    .orderBy("started_at", "desc")
+    .limit(1)
+    .executeTakeFirst();
+  return (row?.messages as Message[] | undefined) ?? [];
+}
+
+export async function createConversation(db: Database, storeId: string): Promise<string> {
+  const row = await db
+    .insertInto("conversations")
+    .values({ store_id: storeId })
+    .returning("id")
+    .executeTakeFirstOrThrow();
+  return row.id;
+}
+
+/** A conversation of this store, or null (D13). */
+export async function getConversation(
+  db: Database,
+  storeId: string,
+  conversationId: string,
+): Promise<{ id: string; createdAt: Date } | null> {
+  if (!isUuid(conversationId)) return null;
+  const row = await db
+    .selectFrom("conversations")
+    .select(["id", "created_at"])
+    .where("id", "=", conversationId)
+    .where("store_id", "=", storeId)
+    .executeTakeFirst();
+  return row ? { id: row.id, createdAt: row.created_at } : null;
+}
+
+/** Runs a session started since `since` (D9 per-session rate limit). */
+export async function countSessionRunsSince(db: Database, sessionId: string, since: Date): Promise<number> {
+  const row = await db
+    .selectFrom("runs")
+    .select(sql<number>`count(*)`.as("n"))
+    .where("session_id", "=", sessionId)
+    .where("started_at", ">=", since)
+    .executeTakeFirstOrThrow();
+  return Number(row.n);
+}
+
+/**
+ * Chat runs left "running"/"awaiting_approval" by an API process that died (no live loop owns
+ * them). Eval runs are left alone: another process may be running them.
+ */
+export async function listUnfinishedRuns(db: Database): Promise<{ id: string; storeId: string }[]> {
+  const rows = await db
+    .selectFrom("runs")
+    .select(["id", "store_id"])
+    .where("source", "=", "chat")
+    .where("status", "in", ["running", "awaiting_approval"])
+    .execute();
+  return rows.map((r) => ({ id: r.id, storeId: r.store_id }));
 }
 
 export async function setRunStatus(db: Database, runId: string, status: RunStatus): Promise<void> {
@@ -277,6 +431,8 @@ export interface PendingAction {
   decidedBy: string | null;
   result: unknown;
   createdAt: Date;
+  /** ActionPreview.details when it was stored (null for older rows). */
+  details: Record<string, unknown> | null;
 }
 
 const ACTION_COLUMNS = [
@@ -293,6 +449,7 @@ const ACTION_COLUMNS = [
   "decided_by",
   "result",
   "created_at",
+  "details",
 ] as const;
 
 interface ActionRow {
@@ -309,6 +466,7 @@ interface ActionRow {
   decided_by: string | null;
   result: unknown;
   created_at: Date;
+  details: unknown;
 }
 
 function toAction(r: ActionRow): PendingAction {
@@ -326,6 +484,7 @@ function toAction(r: ActionRow): PendingAction {
     decidedBy: r.decided_by,
     result: r.result,
     createdAt: r.created_at,
+    details: (r.details as Record<string, unknown> | null) ?? null,
   };
 }
 
@@ -340,6 +499,7 @@ export async function insertPendingAction(
     summary: string;
     expiresAt: Date;
     tokenHash: Buffer | null;
+    details?: Record<string, unknown> | null;
   },
 ): Promise<string> {
   const row = await db
@@ -357,6 +517,7 @@ export async function insertPendingAction(
       decided_at: null,
       decided_by: null,
       result: null,
+      details: input.details ? JSON.stringify(input.details) : null,
     })
     .returning("id")
     .executeTakeFirstOrThrow();
@@ -378,12 +539,13 @@ export async function getPendingAction(db: Database, storeId: string, actionId: 
 export async function listPendingActions(
   db: Database,
   storeId: string,
-  opts: { status?: PendingActionStatus; runId?: string } = {},
+  opts: { status?: PendingActionStatus; runId?: string; limit?: number; order?: "asc" | "desc" } = {},
 ): Promise<PendingAction[]> {
   let q = db.selectFrom("pending_actions").select(ACTION_COLUMNS).where("store_id", "=", storeId);
   if (opts.status) q = q.where("status", "=", opts.status);
+  if (opts.limit) q = q.limit(opts.limit);
   if (opts.runId) q = q.where("run_id", "=", opts.runId);
-  const rows = await q.orderBy("created_at").execute();
+  const rows = await q.orderBy("created_at", opts.order ?? "asc").execute();
   return rows.map(toAction);
 }
 

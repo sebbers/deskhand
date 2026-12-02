@@ -1,0 +1,25 @@
+{
+  "name": "@deskhand/api",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "dev": "tsx watch src/server.ts",
+    "start": "tsx src/server.ts",
+    "mcp": "tsx src/mcp/stdio.ts"
+  },
+  "dependencies": {
+    "@deskhand/agent": "*",
+    "@deskhand/store": "*",
+    "@fastify/cookie": "^11.1",
+    "@modelcontextprotocol/sdk": "^1.32",
+    "fastify": "^5.12",
+    "zod": "^4.6"
+  },
+  "devDependencies": {
+    "tsx": "^4.23"
+  }
+}

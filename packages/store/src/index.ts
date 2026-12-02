@@ -5,3 +5,4 @@ export type * from "./types.js";
 export * from "./money.js";
 export * from "./services/index.js";
 export * from "./seed/index.js";
+export * from "./stores.js";

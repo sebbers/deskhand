@@ -173,6 +173,11 @@ export interface RunsTable {
   error: string | null;
   started_at: DefaultNow;
   finished_at: Date | null;
+  /** 0002_api.sql */
+  conversation_id: ColumnType<string | null, string | null | undefined, string | null>;
+  session_id: ColumnType<string | null, string | null | undefined, string | null>;
+  request: ColumnType<string | null, string | null | undefined, string | null>;
+  messages: ColumnType<unknown, string | null | undefined, string | null>;
 }
 
 export interface RunEventsTable {
@@ -200,6 +205,32 @@ export interface PendingActionsTable {
   decided_by: string | null;
   result: Json | null;
   created_at: DefaultNow;
+  /** 0002_api.sql: ActionPreview.details */
+  details: ColumnType<unknown, string | null | undefined, string | null>;
+}
+
+// 0002_api.sql
+
+export interface SessionsTable {
+  id: Generated<string>;
+  token_hash: Buffer;
+  store_id: string;
+  created_at: DefaultNow;
+  expires_at: Date;
+}
+
+export interface McpTokensTable {
+  id: Generated<string>;
+  token_hash: Buffer;
+  store_id: string;
+  created_at: DefaultNow;
+  expires_at: Date;
+}
+
+export interface ConversationsTable {
+  id: Generated<string>;
+  store_id: string;
+  created_at: DefaultNow;
 }
 
 export interface DB {
@@ -221,4 +252,7 @@ export interface DB {
   runs: RunsTable;
   run_events: RunEventsTable;
   pending_actions: PendingActionsTable;
+  sessions: SessionsTable;
+  mcp_tokens: McpTokensTable;
+  conversations: ConversationsTable;
 }
