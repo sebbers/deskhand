@@ -9,6 +9,8 @@ rule is enforced and name the test that checks it.
 - Store code takes `storeId` on every query (D13). Services use `ctx.now`, never `Date.now()` or `new Date()`.
 - SQL lives in packages/store/src (services and queries). Other packages call services; they don't build queries,
   except packages/agent's run/trace/pending-action tables, which live in packages/agent/src/db.ts.
+  Exceptions: apps/api/src/db (sessions, MCP tokens) and evals/src/{snapshot,setup}.ts (read-only snapshots and
+  task setup on eval stores).
 - Tool input schemas: zod v4, every field required, `.nullable()` for optional, integer cents (see packages/agent/src/types.ts).
 - Customer-written text in tool results goes through `untrusted()` (D6).
 - Tests never call a real model API and never need an API key. Use the fake provider or a mocked SDK client.

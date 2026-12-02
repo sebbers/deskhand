@@ -35,7 +35,7 @@ import {
   type Budget,
   type ProviderName,
 } from "@deskhand/agent";
-import { createDb, createPool, migrate, type Database } from "@deskhand/store";
+import { createDb, createPool, loadDotEnv, migrate, type Database } from "@deskhand/store";
 import { createTestDb } from "@deskhand/store/testing";
 import { TASKS } from "../tasks/index.js";
 import { providerJudge } from "./judge.js";
@@ -94,6 +94,7 @@ async function confirm(question: string): Promise<boolean> {
 }
 
 async function main(): Promise<number> {
+  loadDotEnv();
   const { values } = parseArgs({
     options: {
       provider: { type: "string", default: "fake" },

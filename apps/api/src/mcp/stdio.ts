@@ -6,7 +6,9 @@
  */
 import { parseArgs } from "node:util";
 import { catalog } from "@deskhand/agent";
-import { createDb, createPool, getStoreInfo, isUuid } from "@deskhand/store";
+import { createDb, createPool, getStoreInfo, isUuid, loadDotEnv } from "@deskhand/store";
+
+loadDotEnv();
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { createMcpServer } from "./server.js";
 

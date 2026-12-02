@@ -2,12 +2,13 @@
  * The API server: npm run dev:api (watch) or npm start -w @deskhand/api.
  * Env: see config.ts and README (DATABASE_URL, PORT, APP_ORIGIN, DESKHAND_PROVIDER/MODEL, keys...).
  */
-import { createDb, createPool, migrate } from "@deskhand/store";
+import { createDb, createPool, loadDotEnv, migrate } from "@deskhand/store";
 import { buildApp } from "./app.js";
 import { loadConfig } from "./config.js";
 import { recoverInterruptedRuns } from "./runs/service.js";
 
 async function main() {
+  loadDotEnv();
   const config = loadConfig();
   await migrate(config.databaseUrl);
   const pool = createPool(config.databaseUrl);
