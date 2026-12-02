@@ -17,7 +17,9 @@
     "dev:web": "npm run dev -w @deskhand/web",
     "db:migrate": "npm run migrate -w @deskhand/store",
     "db:seed": "npm run seed -w @deskhand/store",
-    "eval": "npm run eval -w @deskhand/evals --"
+    "eval": "npm run eval -w @deskhand/evals --",
+    "eval:compare": "npm run eval:compare -w @deskhand/evals --",
+    "eval:md": "npm run eval:md -w @deskhand/evals --"
   },
   "engines": {
     "node": ">=22"
