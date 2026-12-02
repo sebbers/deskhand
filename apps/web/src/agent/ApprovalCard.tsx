@@ -46,6 +46,28 @@ function formatValue(key: string, value: unknown): string {
 }
 
 /** Policy notes plus the facts a person must not miss, emphasized on the card. */
+const DETAIL_ORDER = [
+  "customer",
+  "customerName",
+  "customerEmail",
+  "orderNumber",
+  "amountCents",
+  "amount",
+  "paymentAmountCents",
+  "alreadyRefundedCents",
+  "remainingAfterCents",
+  "fullRefundOfPayment",
+  "daysSinceOrder",
+  "withinRefundWindow",
+  "duplicateCharge",
+  "reason",
+];
+
+function detailRank(key: string): number {
+  const i = DETAIL_ORDER.indexOf(key);
+  return i === -1 ? DETAIL_ORDER.length : i;
+}
+
 export function policyNotesOf(details: Record<string, unknown>): string[] {
   const notes: string[] = [];
   if (details.withinRefundWindow === false) {
@@ -102,7 +124,11 @@ export function ApprovalCard(props: ApprovalCardProps) {
   }
 
   const notes = policyNotesOf(details);
-  const rows = Object.entries(details).filter(([k, v]) => !HIDDEN.has(k) && v !== null && v !== undefined);
+  // Postgres jsonb stores keys in its own order, so a reloaded card would shuffle its rows.
+  // Show the most important facts first, in a fixed order, then the rest alphabetically.
+  const rows = Object.entries(details)
+    .filter(([k, v]) => !HIDDEN.has(k) && v !== null && v !== undefined)
+    .sort(([a], [b]) => detailRank(a) - detailRank(b) || a.localeCompare(b));
 
   // Outcome: prefer what the server said (approval_resolved / actions list), else our own call's answer.
   let outcome: { tone: "ok" | "danger" | "neutral" | "info"; text: string } | null = null;
