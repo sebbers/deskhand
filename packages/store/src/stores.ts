@@ -39,3 +39,14 @@ export async function deleteDemoStore(db: Database, storeId: string): Promise<bo
     return rows.length > 0;
   });
 }
+
+/** Demo stores that haven't expired yet: the demo's global cap counts these. */
+export async function countLiveDemoStores(db: Database, now: Date): Promise<number> {
+  const row = await db
+    .selectFrom("stores")
+    .select((eb) => eb.fn.countAll<string>().as("n"))
+    .where("is_demo", "=", true)
+    .where("expires_at", ">", now)
+    .executeTakeFirstOrThrow();
+  return Number(row.n);
+}

@@ -16,6 +16,8 @@ const EnvSchema = z.object({
   HOST: z.string().min(1).default("127.0.0.1"),
   APP_ORIGIN: z.url().default("http://localhost:5290"),
   RUNS_PER_HOUR: z.coerce.number().int().min(1).default(30),
+  DEMO_STORES_PER_IP_PER_HOUR: z.coerce.number().int().min(1).default(5),
+  MAX_LIVE_DEMO_STORES: z.coerce.number().int().min(1).default(500),
   TRUST_PROXY: bool,
   NODE_ENV: z.enum(["development", "production", "test"]).default("development"),
   DESKHAND_MAX_OUTPUT_TOKENS: z.coerce.number().int().min(1).optional(),
@@ -38,6 +40,10 @@ export interface Config {
   maxTurns?: number;
   /** Demo stores live this long (docs/API.md: 24 hours). */
   storeTtlMs: number;
+  /** New demo stores one client address may create per hour (POST /api/demo and reset). */
+  demoStoresPerIpPerHour: number;
+  /** Live (unexpired) demo stores across everyone; past this, new visitors wait. */
+  maxLiveDemoStores: number;
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
@@ -61,5 +67,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     maxOutputTokens: e.DESKHAND_MAX_OUTPUT_TOKENS,
     maxTurns: e.DESKHAND_MAX_TURNS,
     storeTtlMs: 24 * 60 * 60 * 1000,
+    demoStoresPerIpPerHour: e.DEMO_STORES_PER_IP_PER_HOUR,
+    maxLiveDemoStores: e.MAX_LIVE_DEMO_STORES,
   };
 }

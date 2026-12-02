@@ -23,6 +23,7 @@ export async function setup(overrides: Partial<Config> = {}): Promise<Harness> {
   const t = await createTestDb();
   const config = {
     ...loadConfig({ NODE_ENV: "test", DESKHAND_PROVIDER: "fake", DATABASE_URL: t.url }),
+    demoStoresPerIpPerHour: 1000,
     ...overrides,
   };
   const scripts: FakeTurn[][] = [];
