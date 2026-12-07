@@ -8,6 +8,9 @@ approve it. The same tools are served over MCP, and an eval suite measures how w
 The store is **Fieldmark Type**, a fictional type foundry selling desktop font licenses and yearly web-font
 subscriptions. Every customer, order and name in the seed data is invented.
 
+**Live demo:** _not deployed yet. After following [docs/DEPLOY.md](docs/DEPLOY.md), put the URL here._
+It runs in rehearsal mode (scripted replies, no model), and each visitor gets their own store for 24 hours.
+
 Built by coding agents (Claude Code) and checked by its test suite and eval harness. The requirements it was
 built against are in [docs/SPEC.md](docs/SPEC.md) (D1–D18); code comments cite the requirement they enforce.
 
@@ -70,8 +73,9 @@ runs cost money and are made with your own key, `npm run eval -- --provider anth
 | `apps/api` | Fastify API: runs over SSE, approvals, demo sessions, MCP server (HTTP and stdio) |
 | `apps/web` | React admin with the agent panel, approval cards and trace viewer |
 | `evals` | Tasks, runner, checks, reports |
+| `Dockerfile`, `fly.toml` | One-service deployment (API serving the web build); steps in `docs/DEPLOY.md` |
 
-TypeScript throughout, Postgres 17, 316 tests (`npm test`), CI on every push.
+TypeScript throughout, Postgres 17, 330 tests (`npm test`), CI on every push.
 
 ## Run it locally
 
@@ -84,6 +88,15 @@ npm run dev:web                             # http://localhost:5290
 
 Set `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` (see `.env.example`) and `DESKHAND_PROVIDER` to use a real model.
 
+To run it as one service the way the deployed demo does (the API serving the built web app):
+
+```sh
+npm run build -w @deskhand/web
+WEB_DIST_DIR="$PWD/apps/web/dist" DESKHAND_PROVIDER=fake npm start -w @deskhand/api   # http://127.0.0.1:8280
+```
+
+Deploying to Fly.io with a Neon database: [docs/DEPLOY.md](docs/DEPLOY.md).
+
 ## API server (apps/api)
 
 ```sh
@@ -92,7 +105,8 @@ DESKHAND_PROVIDER=fake npm run dev:api   # http://127.0.0.1:8280, no model key n
 ```
 
 Environment: `DATABASE_URL`, `PORT` (8280), `HOST` (127.0.0.1), `APP_ORIGIN` (http://localhost:5290),
-`RUNS_PER_HOUR` (30), `TRUST_PROXY`, `NODE_ENV`, `DESKHAND_PROVIDER` / `DESKHAND_MODEL` / `DESKHAND_EFFORT`,
+`RUNS_PER_HOUR` (30), `TRUST_PROXY`, `NODE_ENV`, `WEB_DIST_DIR`, `MIGRATE_DATABASE_URL`, `MIGRATE_ON_START`,
+`CLIENT_IP_HEADER`, `PURGE_INTERVAL_MINUTES` (60), `DEMO_STORES_PER_IP_PER_HOUR` (5), `MAX_LIVE_DEMO_STORES` (500), `DESKHAND_PROVIDER` / `DESKHAND_MODEL` / `DESKHAND_EFFORT`,
 `DESKHAND_DAILY_SPEND_CAP_MICROS`, `DESKHAND_MAX_OUTPUT_TOKENS`, `DESKHAND_MAX_TURNS`, and `ANTHROPIC_API_KEY` or
 `OPENAI_API_KEY` for a real provider. The contract is docs/API.md.
 

@@ -12,7 +12,14 @@ import {
   seedStore,
 } from "@deskhand/store";
 import type { FastifyInstance } from "fastify";
-import { currentSession, requireSession, SESSION_COOKIE, sessionFromRequest, setSessionCookie } from "../auth.js";
+import {
+  clientAddress,
+  currentSession,
+  requireSession,
+  SESSION_COOKIE,
+  sessionFromRequest,
+  setSessionCookie,
+} from "../auth.js";
 import type { AppContext } from "../context.js";
 import { createMcpToken, createSession, moveSession } from "../db/tokens.js";
 import { ApiError, notFound } from "../errors.js";
@@ -64,7 +71,7 @@ export function publicSessionRoutes(ctx: AppContext) {
     app.post("/api/demo", async (request, reply) => {
       const existing = await sessionFromRequest(ctx, request);
       if (existing) return reply.status(200).send(await storeView(ctx, existing.storeId));
-      const { storeId, expiresAt } = await newDemoStore(ctx, request.ip);
+      const { storeId, expiresAt } = await newDemoStore(ctx, clientAddress(ctx, request));
       const { token } = await createSession(ctx.db, { storeId, expiresAt });
       setSessionCookie(ctx, reply, token, expiresAt);
       return reply.status(201).send(await storeView(ctx, storeId));
@@ -88,7 +95,7 @@ export function sessionRoutes(ctx: AppContext) {
       const session = currentSession(request);
       const old = session.storeId;
       await ctx.registry.stopStore(old);
-      const { storeId, expiresAt } = await newDemoStore(ctx, request.ip);
+      const { storeId, expiresAt } = await newDemoStore(ctx, clientAddress(ctx, request));
       await moveSession(ctx.db, session.id, { storeId, expiresAt });
       await deleteDemoStore(ctx.db, old);
       const token = request.cookies[SESSION_COOKIE];

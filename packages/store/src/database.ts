@@ -14,8 +14,25 @@ pg.types.setTypeParser(pg.types.builtins.DATE, (value: string) => value);
 
 export type Database = Kysely<DB>;
 
-export function createPool(connectionString: string, max = 10): pg.Pool {
-  return new pg.Pool({ connectionString, max });
+/**
+ * The connection pool. A hosted database may drop idle connections (Neon suspends an idle
+ * database after a few minutes); node-postgres reports that as an "error" event on the pool, and
+ * an event nobody listens to would end the process. The pool has already discarded the broken
+ * client by then and opens a new connection for the next query, so the listener only reports.
+ * TLS comes from the connection string (`sslmode=require`). Test: test/pool.test.ts.
+ */
+export function createPool(connectionString: string, max = 10, onError: (err: Error) => void = () => {}): pg.Pool {
+  const pool = new pg.Pool({
+    connectionString,
+    max,
+    // Idle clients are closed well before a host would drop them.
+    idleTimeoutMillis: 10_000,
+    // A suspended database takes a moment to wake; wait for it rather than hang forever.
+    connectionTimeoutMillis: 15_000,
+    keepAlive: true,
+  });
+  pool.on("error", onError);
+  return pool;
 }
 
 export function createDb(pool: pg.Pool): Database {

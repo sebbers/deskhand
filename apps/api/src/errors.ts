@@ -3,7 +3,7 @@
  * statuses; anything unexpected is a 500 with a generic message (details only in the server log).
  */
 import { StoreError } from "@deskhand/store";
-import type { FastifyError, FastifyInstance } from "fastify";
+import type { FastifyError, FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 
 export type ApiErrorCode =
@@ -55,7 +55,11 @@ export function parse<T extends z.ZodType>(schema: T, value: unknown): z.infer<T
 }
 
 /** Registered before the routes (Fastify applies it to routes registered after it in scope). */
-export function registerErrorHandler(app: FastifyInstance): void {
+export function registerErrorHandler(
+  app: FastifyInstance,
+  /** Tried first for a request no route matched (the built web app, static.ts); true = answered. */
+  fallback?: (request: FastifyRequest, reply: FastifyReply) => Promise<boolean>,
+): void {
   app.setErrorHandler((err: FastifyError | ApiError | StoreError | Error, request, reply) => {
     let code: ApiErrorCode;
     let message: string;
@@ -80,7 +84,8 @@ export function registerErrorHandler(app: FastifyInstance): void {
     }
     return reply.status(STATUS[code]).send({ error: { code, message } });
   });
-  app.setNotFoundHandler((_request, reply) => {
+  app.setNotFoundHandler(async (request, reply) => {
+    if (fallback && (await fallback(request, reply))) return reply;
     return reply.status(404).send({ error: { code: "not_found", message: "no such route" } });
   });
 }

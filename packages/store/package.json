@@ -14,10 +14,10 @@
   "dependencies": {
     "kysely": "^0.29",
     "pg": "^8.23",
+    "tsx": "^4.23",
     "zod": "^4.6"
   },
   "devDependencies": {
-    "@types/pg": "^8.11",
-    "tsx": "^4.23"
+    "@types/pg": "^8.11"
   }
 }
