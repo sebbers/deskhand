@@ -325,8 +325,30 @@ pre {
   margin: 0.75rem 0 0;
 }
 .landing-tour {
-  margin: 1rem 0 0;
+  margin: 0.75rem 0 0;
   font-size: 0.95rem;
+}
+/* The tour, played in the card once the visitor opens it. */
+.landing-player {
+  margin: 1rem 0 0;
+}
+.landing-video {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  background: var(--rail);
+  border: 1px solid var(--rule-strong);
+  border-radius: var(--radius-lg);
+}
+.landing-player-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem 1rem;
+  margin: 0.5rem 0 0;
+  font-size: 0.85rem;
+  color: var(--ink-3);
 }
 
 .brand-mark {

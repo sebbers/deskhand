@@ -78,7 +78,7 @@ API and store packages for this reason.
    and approve it. Reload on a page such as `/support` to confirm deep links work. Leave it for
    ten minutes and open it again to see the cold start.
 
-6. **Fill in the README.** Replace the "Live demo" placeholder with the URL.
+6. **Fill in the README.** Put the URL on the "Live demo" line.
 
 ## Settings
 
@@ -151,9 +151,15 @@ Neon's free plan has a hard storage cap (check the current figure). What bounds 
 - Visitors land on Support with a "Try it" checklist of five steps (draft, send, a refused
   refund, an approved refund, the run trace). It is shown for demo stores only, ticks from what
   the store records, and every step works on the scripted replies.
-- The landing page has a hidden slot for a "Watch the two-minute tour" link. Put the video's
-  https address in `apps/web/src/lib/config.ts` (`TOUR_VIDEO_ADDRESS`) and redeploy; while it is
-  empty no link is shown.
+- The landing page has a "Watch the tour (1:45, no sound)" button under "Start a demo store". It
+  plays `apps/web/public/tour.webm` in place (VP9 WebM, about 2.4 MB, silent with captions,
+  recorded in rehearsal mode); nothing is fetched until a visitor opens it and presses play. The
+  file ships in the image through the web build and is served by the app at `/tour.webm`, with
+  byte ranges (Safari needs them to play, every browser to seek) and an hour's cache. To replace
+  the video, replace that file and redeploy. To point elsewhere, change `TOUR_VIDEO_ADDRESS` in
+  `apps/web/src/lib/config.ts` or build with `VITE_TOUR_VIDEO_URL`: a path on the same origin is
+  played in place, an https address becomes a link that opens in a new tab (the page's content
+  security policy allows media from its own origin only), and empty shows nothing.
 - If the machine stops while a run is waiting for an approval, that run ends as "interrupted" on
   the next start, and its approval card reads "Expired". Fly counts an open connection (the run's event stream) as activity, so this
   should need a closed tab; it was not observed on Fly.
