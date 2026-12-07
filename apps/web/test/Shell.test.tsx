@@ -3,7 +3,7 @@
  * while the settings query is refetched, with no flash of the old value.
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { describe, expect, it, vi } from "vitest";
@@ -73,5 +73,97 @@ describe("Shell agent level", () => {
     expect(select).toHaveValue("actions_with_approval");
     observer.disconnect();
     expect(seen).not.toContain("draft_only");
+  });
+});
+
+describe("Shell layout", () => {
+  const item = {
+    id: "m-1",
+    customer: { id: "c-1", name: "Felix Brandt", email: "felix.brandt@example.com" },
+    subject: "Charged twice?",
+    body: "",
+    receivedAt: "2026-12-05T08:15:00.000Z",
+    status: "open",
+    answeredBy: null,
+    answeredAt: null,
+    closedBy: null,
+    closedAt: null,
+    draftWaiting: true,
+  };
+  function renderShell(path: string) {
+    vi.stubGlobal("EventSource", class {});
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        const key = `${init?.method ?? "GET"} ${url.split("?")[0]}`;
+        if (key === "GET /api/settings") return json({ agentLevel: "draft_only", agentLevels: [] });
+        if (key === "GET /api/actions") return json({ items: [{ id: "a1" }] });
+        if (key === "GET /api/support-messages")
+          return json({ items: [item], counts: { open: 1, answered: 0, closed: 0 }, truncated: false });
+        return new Response(JSON.stringify({ error: { code: "not_found", message: key } }), { status: 404 });
+      }),
+    );
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    return render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={[path]}>
+          <Routes>
+            <Route element={<Shell session={session} />}>
+              <Route path="orders" element={<h1>Orders page</h1>} />
+              <Route path="support" element={<h1>Support page</h1>} />
+              <Route path="support/:id" element={<h1>One message</h1>} />
+            </Route>
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+  }
+
+  it("the rail links every section by name, with the open and pending counts", async () => {
+    renderShell("/orders");
+    const rail = screen.getByRole("navigation", { name: "Main" });
+    expect(
+      within(rail)
+        .getAllByRole("link")
+        .map((a) => a.getAttribute("href")),
+    ).toEqual(["/support", "/orders", "/customers", "/subscriptions", "/approvals", "/runs"]);
+    // Icons are decoration: each link is named by its label.
+    expect(within(rail).getByRole("link", { name: /^Orders/ })).toHaveAttribute("aria-current", "page");
+    expect(rail.querySelectorAll("svg[aria-hidden='true']")).toHaveLength(6);
+    expect(await within(rail).findByLabelText("1 open")).toBeInTheDocument();
+    expect(await within(rail).findByLabelText("1 pending")).toBeInTheDocument();
+  });
+
+  it("the inbox column shows on Support, beside an open message too, and not on other pages", async () => {
+    const orders = renderShell("/orders");
+    expect(screen.queryByRole("region", { name: "Inbox" })).not.toBeInTheDocument();
+    orders.unmount();
+
+    renderShell("/support/m-1");
+    const inbox = await screen.findByRole("region", { name: "Inbox" });
+    const link = await within(inbox).findByRole("link", { name: /Charged twice\?/ });
+    expect(link).toHaveAttribute("aria-current", "page");
+    expect(link).toHaveTextContent("Draft waiting for you");
+    // The message is still open beside it.
+    expect(screen.getByRole("heading", { name: "One message" })).toBeInTheDocument();
+  });
+
+  it("keyboard order is the rail, the inbox, the page, the store strip, then the assistant", async () => {
+    renderShell("/support");
+    await screen.findByRole("region", { name: "Inbox" });
+    const order = [
+      screen.getByRole("navigation", { name: "Main" }),
+      screen.getByRole("region", { name: "Inbox" }),
+      screen.getByRole("main"),
+      screen.getByRole("contentinfo", { name: "Store" }),
+      screen.getByRole("complementary", { name: "Support agent" }),
+    ];
+    for (let i = 1; i < order.length; i++)
+      expect(order[i - 1]!.compareDocumentPosition(order[i]!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // The store strip holds the level, which store this is, and Reset, away from the page's buttons.
+    const foot = screen.getByRole("contentinfo", { name: "Store" });
+    expect(within(foot).getByRole("combobox", { name: "Agent level" })).toBeInTheDocument();
+    expect(foot).toHaveTextContent("Fieldmark Type");
+    expect(within(foot).getByRole("button", { name: "Reset store" })).toBeInTheDocument();
   });
 });

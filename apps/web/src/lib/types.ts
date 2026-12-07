@@ -246,6 +246,8 @@ export interface SupportMessageItem {
   answeredAt: string | null;
   closedBy: string | null;
   closedAt: string | null;
+  /** A reply the assistant drafted is waiting for approval (list only). */
+  draftWaiting?: boolean;
 }
 
 export interface SupportInbox {

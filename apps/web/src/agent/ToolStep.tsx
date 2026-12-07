@@ -1,16 +1,15 @@
 /**
- * One tool call as a collapsible step: name, status, kind, duration; input and result on expand.
+ * One tool call as a small card: what it did in plain words (describeStep), then the tool's name,
+ * kind and duration under it; input and result on expand.
  * A call refused by the store's agent level (D18) also gets a line for the staff member, outside
  * the collapsed step, saying what to change to allow it.
  */
-import { Badge, type BadgeTone } from "../components/Badge";
 import { JsonBlock } from "../components/JsonBlock";
 import { formatDuration, humanize } from "../lib/format";
+import { stepNote, stepTitle } from "./describeStep";
 import type { ChatEntry } from "./runState";
 
 type ToolEntry = Extract<ChatEntry, { kind: "tool" }>;
-
-const KIND_TONE: Record<string, BadgeTone> = { read: "neutral", write: "info", guarded: "warn" };
 
 export function StatusIcon({ status }: { status: ToolEntry["status"] }) {
   if (status === "running")
@@ -56,18 +55,23 @@ export function ToolStep({ entry }: { entry: ToolEntry }) {
 }
 
 function ToolDetails({ entry }: { entry: ToolEntry }) {
+  const note = stepNote(entry, entry.toolKind);
   return (
-    <details className={`tool-step tool-step-${entry.status}`}>
+    <details className={`tool-step tool-step-${entry.status} tool-step-${entry.toolKind}`}>
       <summary>
         <StatusIcon status={entry.status} />
-        <span className="tool-name">{humanize(entry.name)}</span>
-        <code className="tool-id">{entry.name}</code>
-        <Badge tone={KIND_TONE[entry.toolKind] ?? "neutral"}>{entry.toolKind}</Badge>
-        <span className="tool-duration">
-          {entry.durationMs !== null ? formatDuration(entry.durationMs) : ""}
-          {entry.waitMs ? (
-            <span className="tool-wait"> + {formatDuration(entry.waitMs)} waiting for approval</span>
-          ) : null}
+        {/* What it did, in plain words. The tool's own name, kind and timing are the line under it. */}
+        <span className="tool-name">{stepTitle(entry)}</span>
+        <span className="tool-sub">
+          {note ? <span className="tool-note">{note}</span> : null}
+          <code className="tool-id">{entry.name}</code>
+          <span>{entry.toolKind}</span>
+          <span className="tool-duration">
+            {entry.durationMs !== null ? formatDuration(entry.durationMs) : ""}
+            {entry.waitMs ? (
+              <span className="tool-wait"> + {formatDuration(entry.waitMs)} waiting for approval</span>
+            ) : null}
+          </span>
         </span>
       </summary>
       <div className="tool-body">

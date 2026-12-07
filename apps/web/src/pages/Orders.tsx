@@ -76,7 +76,7 @@ export function OrdersPage() {
                   <td>
                     <Link to={`/customers/${encodeURIComponent(o.customer.id)}`}>{o.customer.name}</Link>
                   </td>
-                  <td>{formatDate(o.createdAt)}</td>
+                  <td className="nowrap">{formatDate(o.createdAt)}</td>
                   <td className="num">{formatCents(o.totalCents)}</td>
                   <td className="num">
                     {o.refundedCents > 0 ? formatCents(o.refundedCents) : <span className="muted">—</span>}

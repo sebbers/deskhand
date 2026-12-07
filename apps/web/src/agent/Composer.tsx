@@ -59,7 +59,7 @@ export function Composer({ running, disabled = false, onSend, onStop, placeholde
         value={text}
         rows={3}
         maxLength={MAX_MESSAGE}
-        placeholder={placeholder ?? "Ask about an order, a customer, a refund…"}
+        placeholder={placeholder ?? "Ask the assistant about an order, a customer, a refund…"}
         aria-describedby={hintId}
         aria-disabled={blocked || undefined}
         onChange={(e) => setText(e.target.value)}

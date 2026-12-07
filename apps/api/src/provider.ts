@@ -386,7 +386,7 @@ function orderStep(req: ModelRequest): FakeTurnSpec {
     // D18: at draft_only the refund is refused before anything is proposed.
     if (result?.error?.code === "agent_level") {
       return {
-        text: `${NOTICE} Nothing was refunded. This store's agent level is "Draft only", so I can look things up and draft replies but can't propose a refund. To let me propose it, set Agent level (bottom of the left sidebar) to "Actions with approval" and ask again; you will still approve it before anything happens.`,
+        text: `${NOTICE} Nothing was refunded. This store's agent level is "Draft only", so I can look things up and draft replies but can't propose a refund. To let me propose it, set Agent level (bottom left of the page) to "Actions with approval" and ask again; you will still approve it before anything happens.`,
       };
     }
     if (result?.status === "declined") return { text: `${NOTICE} You declined, so nothing was refunded.` };
@@ -424,7 +424,7 @@ function outcomeOf(req: ModelRequest, callId: string, done: string, undone: stri
   const result = resultOf<{ status?: string } & ToolError>(req, callId).value;
   if (result?.error?.code === "agent_level") {
     return {
-      text: `${NOTICE} ${undone} This store's agent level is "Draft only", so I can look things up and draft replies but can't propose this change. To let me propose it, set Agent level (bottom of the left sidebar) to "Actions with approval" and ask again; you will still approve it before anything happens.`,
+      text: `${NOTICE} ${undone} This store's agent level is "Draft only", so I can look things up and draft replies but can't propose this change. To let me propose it, set Agent level (bottom left of the page) to "Actions with approval" and ask again; you will still approve it before anything happens.`,
     };
   }
   if (result?.status === "declined") return { text: `${NOTICE} You declined. ${undone}` };

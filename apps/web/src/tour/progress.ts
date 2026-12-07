@@ -7,7 +7,7 @@ import { useCallback, useSyncExternalStore } from "react";
 
 export interface TourLocal {
   traceOpened: boolean;
-  /** Put away behind the sidebar's "Try it" button. */
+  /** Put away behind the "Try it" button in the store strip. */
   hidden: boolean;
   /** All five steps listed (true) or only the next one (false). Null until the visitor or a step decides. */
   open: boolean | null;

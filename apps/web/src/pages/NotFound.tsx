@@ -7,8 +7,10 @@ export function NotFound() {
   return (
     <section className="page">
       <h1>Not found</h1>
-      <p>
-        There's nothing at this address. <Link to="/orders">Back to orders</Link>
+      <p className="state state-empty empty-pane">
+        <span>
+          There's nothing at this address. <Link to="/support">Back to Support</Link>
+        </span>
       </p>
     </section>
   );

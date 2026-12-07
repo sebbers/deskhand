@@ -74,7 +74,7 @@ export function SubscriptionsPage() {
                   </span>
                 </td>
                 <td className="num">{maybeCents(s.priceCents)}</td>
-                <td>{formatDate(s.currentPeriodEnd)}</td>
+                <td className="nowrap">{formatDate(s.currentPeriodEnd)}</td>
                 <td>{s.orderNumber ? <Link to={`/orders/${s.orderNumber}`}>#{s.orderNumber}</Link> : null}</td>
               </tr>
             ))}

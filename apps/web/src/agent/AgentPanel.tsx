@@ -4,7 +4,9 @@
  */
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Badge } from "../components/Badge";
 import { ApprovalCard } from "./ApprovalCard";
+import { focusPageCard, usePageShows } from "./pageCards";
 import { Composer } from "./Composer";
 import { MessageText } from "./MessageText";
 import { RunFooter } from "./RunFooter";
@@ -61,11 +63,14 @@ function refusedText(r: { reason: "busy" | "failed"; message: string }): string 
 
 export function AgentPanel({
   model,
+  rehearsal = false,
   onUnauthenticated,
   request,
   agentLevel,
 }: {
   model?: string;
+  /** The scripted provider is answering (no model): said plainly at the top of the column. */
+  rehearsal?: boolean;
   onUnauthenticated?: () => void;
   request?: AgentRequest | null;
   /** D18: picks the suggestions. Until it is known the draft_only ones show; they work at both levels. */
@@ -108,7 +113,8 @@ export function AgentPanel({
       // Decided: follow the rest of the run again.
       if (wasWaiting.current) stickRef.current = true;
       wasWaiting.current = false;
-      if (stickRef.current) el.scrollTop = el.scrollHeight;
+      // Nothing asked yet: the suggestions are read from their top, not their end.
+      if (stickRef.current) el.scrollTop = state.entries.length === 0 ? 0 : el.scrollHeight;
       return;
     }
     wasWaiting.current = true;
@@ -116,7 +122,7 @@ export function AgentPanel({
     if (fresh.length === 0) return;
     for (const e of fresh) shownApprovals.current.add(e.key);
     // Its top, so the header and summary are read first; a tall card is not scrolled to its end.
-    const cards = el.querySelectorAll<HTMLElement>(".approval-card:not(.approval-card-decided)");
+    const cards = el.querySelectorAll<HTMLElement>(".approval-card:not(.approval-card-decided), .approval-pointer");
     const card = cards[cards.length - 1];
     if (!card) return;
     const top = card.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop;
@@ -142,12 +148,28 @@ export function AgentPanel({
     <aside className="agent-panel" aria-label="Support agent">
       <header className="agent-head">
         <div>
-          <h2 className="agent-title">Assistant</h2>
-          {model ? <p className="agent-model">{model}</p> : null}
+          {/* In plain words: an empty column invites a question; a transcript is how it got here. */}
+          <h2 className="agent-title">{state.entries.length === 0 ? "Ask the assistant" : "How it got here"}</h2>
+          {model || rehearsal ? (
+            <p className="agent-model">
+              {rehearsal ? (
+                <>
+                  <Badge tone="warn">Rehearsal mode</Badge>
+                  <span>scripted replies, no model</span>
+                </>
+              ) : null}
+              {model ? (
+                <span>
+                  <span className="sr-only">Model: </span>
+                  <code>{model}</code>
+                </span>
+              ) : null}
+            </p>
+          ) : null}
         </div>
         <button
           type="button"
-          className="btn btn-ghost"
+          className="btn btn-ghost btn-small"
           onClick={convo.newConversation}
           disabled={running || (state.entries.length === 0 && !state.conversationId)}
         >
@@ -275,23 +297,7 @@ function Entry({
     case "tool":
       return <ToolStep entry={entry} />;
     case "approval":
-      return (
-        <ApprovalCard
-          actionId={entry.actionId}
-          tool={entry.tool}
-          summary={entry.preview.summary}
-          details={entry.preview.details}
-          decision={entry.decision}
-          ok={entry.ok}
-          reason={entry.reason}
-          result={entry.result}
-          error={entry.error ?? null}
-          autoFocus={focusApproval}
-          onDecided={(decision, res) =>
-            onDecided(entry.actionId, decision, res.status === "declined" ? true : res.status === "executed")
-          }
-        />
-      );
+      return <PanelApproval entry={entry} focusApproval={focusApproval} onDecided={onDecided} />;
     case "finish":
       return <RunFooter entry={entry} />;
     case "notice":
@@ -301,4 +307,62 @@ function Entry({
         </p>
       );
   }
+}
+
+type ApprovalEntry = Extract<ChatEntry, { kind: "approval" }>;
+
+/**
+ * An approval in the column. When the open page already shows this action as a card (a draft on
+ * its support message), the column does not draw the same card a second time beside it: it says
+ * the run stopped here and points at the card. Everywhere else, and once decided, it is the card.
+ */
+function PanelApproval({
+  entry,
+  focusApproval,
+  onDecided,
+}: {
+  entry: ApprovalEntry;
+  focusApproval: boolean;
+  onDecided: (actionId: string, decision: "approved" | "declined", ok: boolean | null) => void;
+}) {
+  const onPage = usePageShows(entry.actionId) && entry.decision === "pending";
+  // The full card had the keyboard and was just replaced by this pointer: the card on the page
+  // takes the keyboard, so the person is not dropped at the top of the document.
+  useEffect(() => {
+    if (onPage && focusApproval && (document.activeElement === document.body || document.activeElement === null))
+      focusPageCard(entry.actionId);
+  }, [onPage, focusApproval, entry.actionId]);
+
+  if (onPage) {
+    return (
+      <div className="approval-pointer" role="group" aria-label="Waiting for your approval">
+        <p className="approval-pointer-title">
+          {entry.tool === "reply_to_customer"
+            ? "The draft is on the page, waiting for you."
+            : "Waiting for you on the page."}
+        </p>
+        <p className="approval-pointer-summary">{entry.preview.summary}</p>
+        <button type="button" className="btn btn-secondary btn-small" onClick={() => focusPageCard(entry.actionId)}>
+          {entry.tool === "reply_to_customer" ? "Go to the draft" : "Go to the card"}
+        </button>
+      </div>
+    );
+  }
+  return (
+    <ApprovalCard
+      actionId={entry.actionId}
+      tool={entry.tool}
+      summary={entry.preview.summary}
+      details={entry.preview.details}
+      decision={entry.decision}
+      ok={entry.ok}
+      reason={entry.reason}
+      result={entry.result}
+      error={entry.error ?? null}
+      autoFocus={focusApproval}
+      onDecided={(decision, res) =>
+        onDecided(entry.actionId, decision, res.status === "declined" ? true : res.status === "executed")
+      }
+    />
+  );
 }

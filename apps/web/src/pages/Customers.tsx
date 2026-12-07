@@ -61,7 +61,7 @@ export function CustomersPage() {
                   <td className="mono-ish">{c.email}</td>
                   <td className="num">{formatInt(c.orderCount)}</td>
                   <td className="num">{formatCents(c.totalSpentCents)}</td>
-                  <td>{formatDate(c.createdAt)}</td>
+                  <td className="nowrap">{formatDate(c.createdAt)}</td>
                 </tr>
               ))}
             </tbody>

@@ -4,7 +4,7 @@
  * It sits in the page column, above the page: part of the layout, not a layer over it, so it can
  * never cover an approval card, the Send button or the chat box at any width. A new visitor sees
  * all five steps; starting one folds it to the next step only, so the page it opened is in view
- * ("All steps" unfolds it). It scrolls with the page and is never pinned over it. Hide puts it away behind a "Try it" button in the sidebar
+ * ("All steps" unfolds it). It scrolls with the page and is never pinned over it. Hide puts it away behind a "Try it" button in the store strip
  * (TryItButton), which brings it back.
  */
 import { useEffect, useRef } from "react";
@@ -109,7 +109,7 @@ export function TryIt({
   );
 }
 
-/** In the sidebar while the checklist is hidden: says how far the visitor got and brings it back. */
+/** In the store strip while the checklist is hidden: says how far the visitor got and brings it back. */
 export function TryItButton({
   steps,
   focusOnMount,

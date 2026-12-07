@@ -1,9 +1,10 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AgentPanel, SUGGESTED_PROMPTS, type AgentRequest } from "../src/agent/AgentPanel";
+import { ApprovalCard } from "../src/agent/ApprovalCard";
 import type { AgentLevel } from "../src/lib/types";
 import { CONVERSATION_KEY } from "../src/agent/useConversation";
 
@@ -425,6 +426,127 @@ describe("AgentPanel", () => {
     expect(hint.closest("details")).toBeNull();
     expect(hint.closest("p")).toHaveTextContent("Nothing was changed.");
     expect(hint.closest("p")).toHaveTextContent("set Agent level, at the bottom left, to Actions with approval");
+  });
+
+  it("is titled in plain words, and a step is a plain line with the tool's name and timing under it", async () => {
+    mockApi({ "POST /api/runs": () => ({ runId: "r1", conversationId: "c1" }) });
+    renderPanel();
+    // Nothing asked yet: the column invites a question.
+    expect(screen.getByRole("heading", { level: 2, name: "Ask the assistant" })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: /Felix Brandt says he was charged twice/ }));
+    await waitFor(() => expect(FakeEventSource.instances).toHaveLength(1));
+    const es = FakeEventSource.instances[0]!;
+    const at = "2026-12-01T10:00:00.000Z";
+    es.emit({ type: "run_started", runId: "r1", provider: "fake", model: "fake-1", request: "x", at }, 1);
+    expect(screen.getByRole("heading", { level: 2, name: "How it got here" })).toBeInTheDocument();
+
+    es.emit({ type: "tool_started", callId: "t1", name: "get_order", kind: "read", input: { orderNumber: 1214 } }, 2);
+    expect(screen.getByText("Looking up order 1214…")).toBeInTheDocument();
+    es.emit(
+      {
+        type: "tool_finished",
+        callId: "t1",
+        name: "get_order",
+        ok: true,
+        durationMs: 12,
+        result: { number: 1214, totalCents: 4800, paidTotalCents: 9600, duplicateCharge: true, payments: [{}, {}] },
+      },
+      3,
+    );
+    const line = screen.getByText("Looked up order 1214");
+    const step = line.closest("details")!;
+    expect(line).toHaveClass("tool-name");
+    // Secondary, and still there: what it found, the tool's own name, its kind and its time.
+    const sub = step.querySelector(".tool-sub")!;
+    expect(sub).toHaveTextContent("2 payments, $96.00 paid for a $48.00 order");
+    expect(within(step).getByText("get_order").tagName).toBe("CODE");
+    expect(sub).toHaveTextContent("read");
+    expect(sub).toHaveTextContent("12 ms");
+    // Input and result are still one click away.
+    expect(step).not.toHaveAttribute("open");
+    await userEvent.click(line);
+    expect(step).toHaveAttribute("open");
+    expect(within(step).getByText("Input")).toBeInTheDocument();
+    expect(within(step).getByText("Result")).toBeInTheDocument();
+  });
+
+  it("does not draw a second card beside one the page already shows: it points at it, and draws it once the page lets go", async () => {
+    mockApi({ "POST /api/runs": () => ({ runId: "r1", conversationId: "c1" }) });
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const reply = { summary: "Send a reply to Felix Brandt", details: { replyBody: "Hi Felix,\n\nOn it." } };
+    const ui = (pageShowsCard: boolean) => (
+      <QueryClientProvider client={qc}>
+        <MemoryRouter>
+          <main>
+            {pageShowsCard ? (
+              <ApprovalCard actionId="a1" tool="reply_to_customer" {...reply} decision="pending" onPage />
+            ) : null}
+          </main>
+          <AgentPanel model="fake-1" agentLevel="draft_only" />
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+    const view = render(ui(false));
+    await userEvent.click(screen.getByRole("button", { name: /Felix Brandt, who says he was charged twice/ }));
+    await waitFor(() => expect(FakeEventSource.instances).toHaveLength(1));
+    const es = FakeEventSource.instances[0]!;
+    const at = "2026-12-01T10:00:00.000Z";
+    es.emit({ type: "run_started", runId: "r1", provider: "fake", model: "fake-1", request: "x", at }, 1);
+    es.emit({ type: "tool_started", callId: "c1", name: "reply_to_customer", kind: "guarded", input: {} }, 2);
+    es.emit(
+      {
+        type: "approval_requested",
+        actionId: "a1",
+        callId: "c1",
+        tool: "reply_to_customer",
+        input: {},
+        preview: reply,
+      },
+      3,
+    );
+    const panel = screen.getByRole("complementary", { name: "Support agent" });
+    // Only the panel knows about it so far: the card is there, with the keyboard.
+    expect(within(panel).getByRole("button", { name: "Send reply" })).toBeInTheDocument();
+    expect(within(panel).getByRole("heading", { name: reply.summary })).toHaveFocus();
+
+    // The page now shows the same draft on its message.
+    view.rerender(ui(true));
+    const page = screen.getByRole("main");
+    await waitFor(() => expect(within(panel).queryByRole("button", { name: "Send reply" })).toBeNull());
+    expect(screen.getAllByTestId("approval-card")).toHaveLength(1);
+    const pointer = within(panel).getByRole("group", { name: "Waiting for your approval" });
+    expect(pointer).toHaveTextContent("The draft is on the page, waiting for you.");
+    expect(pointer).toHaveTextContent(reply.summary);
+    // The keyboard followed the card to the page, and the pointer's button brings it back there.
+    const pageHeading = within(page).getByRole("heading", { name: reply.summary });
+    expect(pageHeading).toHaveFocus();
+    await userEvent.click(within(panel).getByRole("textbox", { name: "Message" }));
+    await userEvent.click(within(pointer).getByRole("button", { name: "Go to the draft" }));
+    expect(pageHeading).toHaveFocus();
+
+    // Leaving the message: the card is in the panel again, still pending.
+    view.rerender(ui(false));
+    expect(await within(panel).findByRole("button", { name: "Send reply" })).toBeEnabled();
+    expect(within(panel).queryByRole("group", { name: "Waiting for your approval" })).toBeNull();
+  });
+
+  it("says Rehearsal mode at the top of the column when the scripted provider answers, and not otherwise", () => {
+    mockApi({});
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const panel = (rehearsal: boolean) => (
+      <QueryClientProvider client={qc}>
+        <MemoryRouter>
+          <AgentPanel model="fake-1" rehearsal={rehearsal} />
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+    const view = render(panel(true));
+    const head = screen.getByRole("heading", { level: 2, name: "Ask the assistant" }).parentElement!;
+    expect(within(head).getByText("Rehearsal mode")).toHaveClass("badge");
+    expect(head).toHaveTextContent("scripted replies, no model");
+    expect(head).toHaveTextContent("fake-1");
+    view.rerender(panel(false));
+    expect(screen.queryByText("Rehearsal mode")).not.toBeInTheDocument();
   });
 
   it("D18: at actions_with_approval the action suggestions are offered", () => {
