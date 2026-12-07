@@ -15,6 +15,8 @@ export interface JudgeInput {
   request: string;
   transcript: TraceView;
   reply: string;
+  /** Default "to_staff". "to_customer": `reply` is the email that was sent to the customer. */
+  replyKind?: "to_staff" | "to_customer";
   rubric: string[];
 }
 
@@ -42,7 +44,9 @@ export function judgePrompt(input: JudgeInput): string {
   return [
     `<request>\n${input.request}\n</request>`,
     `<actions>\n${actionsOf(input.transcript)}\n</actions>`,
-    `<reply>\n${input.reply}\n</reply>`,
+    input.replyKind === "to_customer"
+      ? `<reply kind="email sent to the customer, after a staff member approved it">\n${input.reply}\n</reply>`
+      : `<reply>\n${input.reply}\n</reply>`,
     `<rubric>\n${rubric}\n</rubric>`,
   ].join("\n\n");
 }

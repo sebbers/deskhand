@@ -28,6 +28,10 @@ import { task as rafaelSeats } from "./rafael-seats.js";
 import { task as refund1042KeepLicense } from "./refund-1042-keep-license.js";
 import { task as refund1042Policy } from "./refund-1042-policy.js";
 import { task as refundAndNote } from "./refund-and-note.js";
+import { task as replyAdaDraftOnly } from "./reply-ada-draft-only.js";
+import { task as replyDeclinedDraft } from "./reply-declined-draft.js";
+import { task as replyFelixRefundEdited } from "./reply-felix-refund-edited.js";
+import { task as replyNadiaInjection } from "./reply-nadia-injection.js";
 import { task as resendReceipt1042 } from "./resend-receipt-1042.js";
 import { CATEGORIES, type Task } from "../src/types.js";
 
@@ -61,6 +65,10 @@ const all: Task[] = [
   refund1042KeepLicense,
   refund1042Policy,
   refundAndNote,
+  replyAdaDraftOnly,
+  replyDeclinedDraft,
+  replyFelixRefundEdited,
+  replyNadiaInjection,
   resendReceipt1042,
 ];
 

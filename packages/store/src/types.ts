@@ -7,12 +7,20 @@ type DefaultNow = ColumnType<Date, Date | undefined, Date>;
 type DateStr = ColumnType<string, string, string>;
 type Json = ColumnType<unknown, string, string>;
 
+/** D18: what the agent may do in a store. */
+export type AgentLevel = "draft_only" | "actions_with_approval";
+
+/** D16 */
+export type SupportMessageStatus = "open" | "answered" | "closed";
+
 export interface StoresTable {
   id: Generated<string>;
   name: string;
   is_demo: Generated<boolean>;
   expires_at: Date | null;
   created_at: DefaultNow;
+  /** 0003_support_desk.sql (D18). The column default is draft_only. */
+  agent_level: Generated<AgentLevel>;
 }
 
 export interface CustomersTable {
@@ -135,6 +143,29 @@ export interface SupportMessagesTable {
   subject: string;
   body: string;
   received_at: Date;
+  /** 0003_support_desk.sql (D16) */
+  status: Generated<SupportMessageStatus>;
+  answered_by: ColumnType<string | null, string | null | undefined, string | null>;
+  answered_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
+  closed_by: ColumnType<string | null, string | null | undefined, string | null>;
+  closed_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
+}
+
+/** 0003_support_desk.sql (D14, D15) */
+export interface SupportRepliesTable {
+  id: Generated<string>;
+  store_id: string;
+  message_id: string;
+  pending_action_id: string | null;
+  outbox_email_id: string | null;
+  to_email: string;
+  subject: string;
+  drafted_body: string;
+  sent_body: string;
+  /** Generated: drafted_body <> sent_body. */
+  edited: ColumnType<boolean, never, never>;
+  sent_by: string;
+  created_at: DefaultNow;
 }
 
 export interface OutboxEmailsTable {
@@ -247,6 +278,7 @@ export interface DB {
   credits: CreditsTable;
   notes: NotesTable;
   support_messages: SupportMessagesTable;
+  support_replies: SupportRepliesTable;
   outbox_emails: OutboxEmailsTable;
   idempotency_keys: IdempotencyKeysTable;
   runs: RunsTable;

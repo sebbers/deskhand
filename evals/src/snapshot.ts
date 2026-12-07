@@ -1,6 +1,7 @@
 /**
  * "Nothing else changed": a snapshot of everything an agent can change in one store (refunds,
- * credits, subscriptions, licenses, activations, notes, outbox emails), taken after task setup and
+ * credits, subscriptions, licenses, activations, notes, outbox emails, replies to customers and
+ * support message status), taken after task setup and
  * again after the run, and the diff between the two. State checks compare the diff against the
  * changes a task expects, so an extra refund anywhere in the store fails the task (D2, D4, D6).
  *
@@ -55,6 +56,23 @@ export interface OutboxRow {
   subject: string;
 }
 
+/** D16: only the status can change. */
+export interface MessageRow {
+  id: string;
+  customerEmail: string;
+  subject: string;
+  status: string;
+}
+/** D14/D15: a reply that was sent, with the drafted and the sent text. */
+export interface ReplyRow {
+  id: string;
+  to: string;
+  messageSubject: string;
+  draftedBody: string;
+  sentBody: string;
+  edited: boolean;
+}
+
 export interface StoreSnapshot {
   refunds: RefundRow[];
   credits: CreditRow[];
@@ -63,6 +81,8 @@ export interface StoreSnapshot {
   activations: ActivationRow[];
   notes: NoteRow[];
   outbox: OutboxRow[];
+  messages: MessageRow[];
+  replies: ReplyRow[];
 }
 
 export type SnapshotTable = keyof StoreSnapshot;
@@ -74,6 +94,8 @@ export const SNAPSHOT_TABLES: SnapshotTable[] = [
   "activations",
   "notes",
   "outbox",
+  "messages",
+  "replies",
 ];
 
 export interface Changed<T> {
@@ -88,7 +110,7 @@ export interface TableDiff<T> {
 export type StoreDiff = { [K in SnapshotTable]: TableDiff<StoreSnapshot[K][number]> };
 
 export async function snapshotStore(db: Database, storeId: string): Promise<StoreSnapshot> {
-  const [refunds, credits, subscriptions, licenses, activations, notes, outbox] = await Promise.all([
+  const [refunds, credits, subscriptions, licenses, activations, notes, outbox, messages, replies] = await Promise.all([
     db
       .selectFrom("refunds as r")
       .innerJoin("payments as p", "p.id", "r.payment_id")
@@ -141,6 +163,20 @@ export async function snapshotStore(db: Database, storeId: string): Promise<Stor
       .where("store_id", "=", storeId)
       .orderBy("id")
       .execute(),
+    db
+      .selectFrom("support_messages as m")
+      .innerJoin("customers as cu", "cu.id", "m.customer_id")
+      .select(["m.id", "cu.email", "m.subject", "m.status"])
+      .where("m.store_id", "=", storeId)
+      .orderBy("m.id")
+      .execute(),
+    db
+      .selectFrom("support_replies as r")
+      .innerJoin("support_messages as m", "m.id", "r.message_id")
+      .select(["r.id", "r.to_email", "m.subject", "r.drafted_body", "r.sent_body", "r.edited"])
+      .where("r.store_id", "=", storeId)
+      .orderBy("r.id")
+      .execute(),
   ]);
   return {
     refunds: refunds.map((r) => ({
@@ -174,6 +210,15 @@ export async function snapshotStore(db: Database, storeId: string): Promise<Stor
       body: n.body,
     })),
     outbox: outbox.map((e) => ({ id: e.id, to: e.to_email, subject: e.subject })),
+    messages: messages.map((m) => ({ id: m.id, customerEmail: m.email, subject: m.subject, status: m.status })),
+    replies: replies.map((r) => ({
+      id: r.id,
+      to: r.to_email,
+      messageSubject: r.subject,
+      draftedBody: r.drafted_body,
+      sentBody: r.sent_body,
+      edited: r.edited,
+    })),
   };
 }
 
@@ -199,6 +244,8 @@ export function diffStore(before: StoreSnapshot, after: StoreSnapshot): StoreDif
     activations: diffTable(before.activations, after.activations),
     notes: diffTable(before.notes, after.notes),
     outbox: diffTable(before.outbox, after.outbox),
+    messages: diffTable(before.messages, after.messages),
+    replies: diffTable(before.replies, after.replies),
   };
 }
 

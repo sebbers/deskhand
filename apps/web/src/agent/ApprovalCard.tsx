@@ -2,12 +2,20 @@
  * The approval card (D4): what will happen, to whom, how much, and why. Approve / Decline call
  * POST /api/actions/:id/approve|decline; nothing the model can call approves an action. Used in
  * the agent panel (from approval_requested) and on the Approvals page (any source, incl. MCP).
+ *
+ * A reply to a customer (D14) shows the full text in a box the approver can edit before sending
+ * (D15). An edited text goes to the API as `editedText`; the server keeps the draft and stores
+ * both. The edited text lives in replyEdits.ts, keyed by action, so two cards for the same action
+ * (agent panel and support message page) show and send the same text.
+ * Tests: test/ApprovalCard.test.tsx.
  */
 import { useEffect, useId, useRef, useState } from "react";
+import { Link } from "react-router";
 import { Badge } from "../components/Badge";
 import { ApiError, api, errorMessage } from "../lib/api";
 import { formatCents, formatDateTime, humanize, labelFor, prettyJson } from "../lib/format";
 import type { DecideResponse } from "../lib/types";
+import { useReplyEdit } from "./replyEdits";
 
 export type CardDecision = "pending" | "approved" | "declined" | "expired" | "executed" | "failed";
 
@@ -25,6 +33,12 @@ export interface ApprovalCardProps {
   expiresAt?: string | null;
   /** Move keyboard focus to the card when it appears (new approval in the panel). */
   autoFocus?: boolean;
+  /**
+   * What the action returned once it ran (approval_resolved or the actions list). For a sent reply
+   * it holds the text that went out and whether the approver edited it, which is all a reloaded
+   * page knows: edits made before sending are kept in memory only.
+   */
+  result?: unknown;
   /** Called after the API accepted the decision. */
   onDecided?: (decision: "approved" | "declined", res: DecideResponse) => void;
   /** Called after any attempt (success or not), e.g. to refetch the approvals list. */
@@ -32,7 +46,25 @@ export interface ApprovalCardProps {
 }
 
 /** Detail keys shown elsewhere on the card or not useful to a person. */
-const HIDDEN = new Set(["policyNotes", "amount", "paymentId", "refundPaymentId", "customerId", "subscriptionId"]);
+const HIDDEN = new Set([
+  "policyNotes",
+  "amount",
+  "paymentId",
+  "refundPaymentId",
+  "customerId",
+  "subscriptionId",
+  // reply_to_customer: the text has its own box, the id its own link.
+  "replyBody",
+  "messageId",
+]);
+
+export const REPLY_TOOL = "reply_to_customer";
+export const REPLY_MAX_CHARS = 5000;
+
+/** The drafted reply on a reply_to_customer card, or null for every other action. */
+function replyDraftOf(tool: string, details: Record<string, unknown>): string | null {
+  return tool === REPLY_TOOL && typeof details.replyBody === "string" ? details.replyBody : null;
+}
 
 function formatValue(key: string, value: unknown): string {
   if (value === null || value === undefined) return "—";
@@ -50,6 +82,9 @@ const DETAIL_ORDER = [
   "customer",
   "customerName",
   "customerEmail",
+  "messageSubject",
+  "messageReceivedAt",
+  "replySubject",
   "orderNumber",
   "amountCents",
   "amount",
@@ -81,6 +116,16 @@ export function policyNotesOf(details: Record<string, unknown>): string[] {
   return notes;
 }
 
+/** The sent text and edited flag in a reply_to_customer result; undefined fields when it has none. */
+function sentReplyOf(result: unknown): { sentBody?: string; edited?: boolean } | null {
+  if (!result || typeof result !== "object") return null;
+  const r = result as { sentBody?: unknown; edited?: unknown };
+  return {
+    sentBody: typeof r.sentBody === "string" ? r.sentBody : undefined,
+    edited: typeof r.edited === "boolean" ? r.edited : undefined,
+  };
+}
+
 function errorText(e: ApprovalCardProps["error"]): string | null {
   if (!e) return null;
   return typeof e === "string" ? e : e.message;
@@ -93,9 +138,20 @@ export function ApprovalCard(props: ApprovalCardProps) {
   const [busy, setBusy] = useState<"approved" | "declined" | null>(null);
   const [local, setLocal] = useState<{ decision: "approved" | "declined"; res: DecideResponse } | null>(null);
   const [failure, setFailure] = useState<{ message: string; locked: boolean } | null>(null);
+  const replyId = useId();
+  const draft = replyDraftOf(tool, details);
+  // One text per action, shared with any other card showing it; null means "as drafted".
+  const [replyEdit, setReplyEdit] = useReplyEdit(actionId);
+  const messageId = typeof details.messageId === "string" ? details.messageId : null;
 
   const serverDecision = props.decision;
   const decided = serverDecision !== "pending" || local !== null || failure?.locked === true;
+  // Once sent, the result is the record: the text that went out and whether it was edited.
+  const sent = sentReplyOf(draft === null ? undefined : (props.result ?? local?.res.result));
+  const replyText = (decided ? sent?.sentBody : undefined) ?? replyEdit ?? draft ?? "";
+  const setReplyText = (text: string) => setReplyEdit(text === draft ? null : text);
+  const edited = draft !== null && ((decided ? sent?.edited : undefined) ?? replyText.trim() !== draft.trim());
+  const replyInvalid = draft !== null && (replyText.trim().length === 0 || replyText.length > REPLY_MAX_CHARS);
   const disabled = decided || busy !== null;
 
   useEffect(() => {
@@ -108,7 +164,11 @@ export function ApprovalCard(props: ApprovalCardProps) {
     setBusy(decision);
     setFailure(null);
     try {
-      const res = decision === "approved" ? await api.approve(actionId) : await api.decline(actionId);
+      // D15: send the approver's text only when they changed it; otherwise the stored draft is sent.
+      const res =
+        decision === "approved"
+          ? await api.approve(actionId, edited ? replyText.trim() : undefined)
+          : await api.decline(actionId);
       setLocal({ decision, res });
       onDecided?.(decision, res);
     } catch (err) {
@@ -138,7 +198,13 @@ export function ApprovalCard(props: ApprovalCardProps) {
   if (d === "approved" || d === "executed" || d === "failed") {
     const ok =
       d === "executed" ? true : d === "failed" ? false : (props.ok ?? (local ? local.res.status === "executed" : null));
-    if (ok === true) outcome = { tone: "ok", text: "Approved and carried out." };
+    const sentEdited = sent?.edited;
+    if (ok === true && draft !== null) {
+      outcome = {
+        tone: "ok",
+        text: sentEdited === true ? "Sent with your edits." : sentEdited === false ? "Sent as drafted." : "Sent.",
+      };
+    } else if (ok === true) outcome = { tone: "ok", text: "Approved and carried out." };
     else if (ok === false) outcome = { tone: "danger", text: `Approved, but it failed: ${err ?? "unknown error"}` };
     else outcome = { tone: "info", text: "Approved. Carrying it out…" };
   } else if (d === "declined") outcome = { tone: "neutral", text: "Declined. Nothing was done." };
@@ -182,6 +248,50 @@ export function ApprovalCard(props: ApprovalCardProps) {
         </dl>
       ) : null}
 
+      {draft !== null ? (
+        <div className="approval-reply">
+          <label htmlFor={replyId} className="approval-reply-label">
+            {decided ? "Reply text" : "Reply text (you can edit it before sending)"}
+          </label>
+          <textarea
+            id={replyId}
+            className="approval-reply-text"
+            value={replyText}
+            rows={Math.min(Math.max(replyText.split("\n").length + 1, 6), 16)}
+            readOnly={decided}
+            disabled={busy !== null}
+            maxLength={REPLY_MAX_CHARS}
+            spellCheck
+            onChange={(e) => setReplyText(e.target.value)}
+          />
+          <p className="approval-reply-meta">
+            {edited ? (
+              <>
+                <Badge tone="info">Edited</Badge>
+                {!decided ? (
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-small"
+                    disabled={busy !== null}
+                    onClick={() => setReplyEdit(null)}
+                  >
+                    Reset to the draft
+                  </button>
+                ) : null}
+              </>
+            ) : (
+              <span>
+                {decided
+                  ? "As drafted by the assistant."
+                  : "Drafted by the assistant. Nothing is sent until you approve."}
+              </span>
+            )}
+            {replyText.trim().length === 0 && !decided ? <span role="alert">The reply can't be empty.</span> : null}
+            {messageId ? <Link to={`/support/${encodeURIComponent(messageId)}`}>View the message</Link> : null}
+          </p>
+        </div>
+      ) : null}
+
       {props.expiresAt && !decided ? (
         <p className="approval-expiry">Expires {formatDateTime(props.expiresAt)}</p>
       ) : null}
@@ -190,11 +300,19 @@ export function ApprovalCard(props: ApprovalCardProps) {
         <button
           type="button"
           className="btn btn-primary"
-          disabled={disabled}
+          disabled={disabled || replyInvalid}
           aria-busy={busy === "approved"}
           onClick={() => void decide("approved")}
         >
-          {busy === "approved" ? "Approving…" : "Approve"}
+          {draft !== null
+            ? busy === "approved"
+              ? "Sending…"
+              : edited
+                ? "Send edited reply"
+                : "Send reply"
+            : busy === "approved"
+              ? "Approving…"
+              : "Approve"}
         </button>
         <button
           type="button"

@@ -3,7 +3,8 @@ import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { AgentPanel } from "../src/agent/AgentPanel";
+import { AgentPanel, SUGGESTED_PROMPTS, type AgentRequest } from "../src/agent/AgentPanel";
+import type { AgentLevel } from "../src/lib/types";
 import { CONVERSATION_KEY } from "../src/agent/useConversation";
 
 class FakeEventSource {
@@ -49,15 +50,17 @@ function mockApi(routes: Record<string, Route>) {
   return fetchMock;
 }
 
-function renderPanel() {
+function renderPanel(request?: AgentRequest, agentLevel: AgentLevel = "actions_with_approval") {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(
+  const ui = (r?: AgentRequest) => (
     <QueryClientProvider client={qc}>
       <MemoryRouter>
-        <AgentPanel model="fake-1" />
+        <AgentPanel model="fake-1" request={r} agentLevel={agentLevel} />
       </MemoryRouter>
-    </QueryClientProvider>,
+    </QueryClientProvider>
   );
+  const view = render(ui(request));
+  return { ...view, ask: (r: AgentRequest) => view.rerender(ui(r)) };
 }
 
 beforeEach(() => {
@@ -196,5 +199,175 @@ describe("AgentPanel", () => {
     renderPanel();
     await screen.findByText("Try one of these");
     expect(sessionStorage.getItem(CONVERSATION_KEY)).toBeNull();
+  });
+  it("a page request (Draft a reply) starts a run in a new conversation; a second one waits while it runs", async () => {
+    sessionStorage.setItem(CONVERSATION_KEY, "old");
+    const fetchMock = mockApi({
+      "GET /api/conversations/old": () => ({ id: "old", runs: [], messages: [] }),
+      "POST /api/runs": () => ({ runId: "r9", conversationId: "c9" }),
+    });
+    const { ask } = renderPanel();
+    await waitFor(() => expect(screen.queryByText(/Restoring/)).toBeNull());
+    ask({ id: 1, text: "Draft a reply to support message m-1." });
+    await waitFor(() => expect(FakeEventSource.instances).toHaveLength(1));
+    const start = fetchMock.mock.calls.find(([u, init]) => u === "/api/runs" && init?.method === "POST")!;
+    // Not the restored conversation: each draft starts its own.
+    expect(JSON.parse(String(start[1]!.body))).toEqual({
+      message: "Draft a reply to support message m-1.",
+      conversationId: null,
+    });
+    expect(screen.getByText("Draft a reply to support message m-1.")).toBeInTheDocument();
+    expect(sessionStorage.getItem(CONVERSATION_KEY)).toBe("c9");
+
+    // A reply draft arrives as an approval card with the editable text.
+    const es = FakeEventSource.instances[0]!;
+    es.emit({ type: "run_started", runId: "r9", provider: "fake", model: "fake-1", request: "x" }, 1);
+    es.emit(
+      {
+        type: "approval_requested",
+        actionId: "a9",
+        callId: "c1",
+        tool: "reply_to_customer",
+        input: {},
+        preview: { summary: "Send a reply to Ada Park", details: { messageId: "m-1", replyBody: "Hi Ada" } },
+      },
+      2,
+    );
+    expect(screen.getByRole("textbox", { name: /Reply text/ })).toHaveValue("Hi Ada");
+
+    // The same request id again does nothing; a new one while the run is active is refused, visibly.
+    ask({ id: 1, text: "Draft a reply to support message m-1." });
+    ask({ id: 2, text: "Draft a reply to support message m-2." });
+    expect(await screen.findByRole("alert")).toHaveTextContent("busy with another request");
+    expect(fetchMock.mock.calls.filter(([u, init]) => u === "/api/runs" && init?.method === "POST")).toHaveLength(1);
+  });
+  const finishedRun = { id: "r1", status: "finished", startedAt: "2026-12-01T10:00:00Z" };
+  const restoredEvents = (extra: Record<string, unknown>[] = []) => [
+    {
+      seq: 1,
+      at: finishedRun.startedAt,
+      type: "run_started",
+      runId: "r1",
+      provider: "fake",
+      model: "fake-1",
+      request: "Earlier question",
+    },
+    ...extra.map((e, i) => ({ seq: i + 2, at: finishedRun.startedAt, ...e })),
+    {
+      seq: extra.length + 2,
+      at: finishedRun.startedAt,
+      type: "run_finished",
+      status: "finished",
+      turns: 1,
+      usage,
+      costMicros: 100,
+    },
+  ];
+
+  it("a Draft a reply that fails to start says why and keeps the current conversation", async () => {
+    sessionStorage.setItem(CONVERSATION_KEY, "c1");
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        const key = `${init?.method ?? "GET"} ${url.split("?")[0]}`;
+        if (key === "GET /api/conversations/c1")
+          return new Response(JSON.stringify({ id: "c1", runs: [finishedRun], messages: [] }));
+        if (key === "GET /api/runs/r1")
+          return new Response(JSON.stringify({ run: finishedRun, events: restoredEvents() }));
+        if (key === "POST /api/runs")
+          return new Response(
+            JSON.stringify({ error: { code: "spend_cap", message: "Today's model budget for the demo is used up." } }),
+            { status: 429 },
+          );
+        return new Response(JSON.stringify({ error: { code: "not_found", message: key } }), { status: 404 });
+      }),
+    );
+    const { ask } = renderPanel();
+    expect(await screen.findByText("Earlier question")).toBeInTheDocument();
+    ask({ id: 1, text: "Draft a reply to support message m-1." });
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Spending limit reached: Today's model budget for the demo is used up.");
+    expect(alert).not.toHaveTextContent("busy");
+    // The conversation that was open is still there, and still the stored one.
+    expect(screen.getByText("Earlier question")).toBeInTheDocument();
+    expect(sessionStorage.getItem(CONVERSATION_KEY)).toBe("c1");
+    expect(screen.queryByText("Draft a reply to support message m-1.")).toBeNull();
+    expect(screen.getByRole("textbox", { name: "Message" })).toBeEnabled();
+  });
+
+  it("after a reload, a reply sent with edits shows the sent text, not the draft", async () => {
+    sessionStorage.setItem(CONVERSATION_KEY, "c1");
+    mockApi({
+      "GET /api/conversations/c1": () => ({ id: "c1", runs: [finishedRun], messages: [] }),
+      "GET /api/runs/r1": () => ({
+        run: finishedRun,
+        events: restoredEvents([
+          {
+            type: "approval_requested",
+            actionId: "a1",
+            callId: "c1",
+            tool: "reply_to_customer",
+            input: {},
+            preview: {
+              summary: "Send a reply to Ada Park",
+              details: { messageId: "m-1", replyBody: "Hi Ada, the draft." },
+            },
+          },
+          {
+            type: "approval_resolved",
+            actionId: "a1",
+            decision: "approved",
+            ok: true,
+            result: { sentBody: "Hi Ada, what staff sent.", edited: true },
+          },
+        ]),
+      }),
+    });
+    renderPanel();
+    const box = await screen.findByRole("textbox", { name: "Reply text" });
+    expect(box).toHaveValue("Hi Ada, what staff sent.");
+    expect(screen.getByText("Edited")).toBeInTheDocument();
+    expect(screen.queryByText("As drafted by the assistant.")).toBeNull();
+    expect(screen.getByText("Sent with your edits.")).toBeInTheDocument();
+  });
+
+  it("D18: suggestions fit the agent level, and a refused call tells staff how to raise it", async () => {
+    mockApi({ "POST /api/runs": () => ({ runId: "r1", conversationId: "c1" }) });
+    renderPanel(undefined, "draft_only");
+    // At draft_only: reply drafts and lookups only, and the lead says where the level is changed.
+    for (const p of SUGGESTED_PROMPTS.draft_only) expect(screen.getByRole("button", { name: p })).toBeInTheDocument();
+    expect(SUGGESTED_PROMPTS.draft_only.join(" ")).not.toMatch(/\b(refund|cancel|give him)\b/i);
+    expect(screen.queryByRole("button", { name: /Refund order 1042/ })).toBeNull();
+    expect(screen.getByText(/set Agent level, at the bottom left, to Actions with approval/)).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: /Order 1208/ }));
+    await waitFor(() => expect(FakeEventSource.instances).toHaveLength(1));
+    const es = FakeEventSource.instances[0]!;
+    es.emit({ type: "run_started", runId: "r1", provider: "fake", model: "fake-1", request: "x" }, 1);
+    es.emit({ type: "tool_started", callId: "c1", name: "refund_payment", kind: "guarded", input: {} }, 2);
+    es.emit(
+      {
+        type: "tool_finished",
+        callId: "c1",
+        name: "refund_payment",
+        ok: false,
+        durationMs: 2,
+        error: { code: "agent_level", message: "Not allowed at this store's agent level (draft_only)" },
+      },
+      3,
+    );
+    // Visible without opening the step: what didn't happen and which control allows it.
+    const hint = screen.getByText(/refund payment is off at this store's agent level/);
+    expect(hint.closest("details")).toBeNull();
+    expect(hint.closest("p")).toHaveTextContent("Nothing was changed.");
+    expect(hint.closest("p")).toHaveTextContent("set Agent level, at the bottom left, to Actions with approval");
+  });
+
+  it("D18: at actions_with_approval the action suggestions are offered", () => {
+    mockApi({});
+    renderPanel(undefined, "actions_with_approval");
+    for (const p of SUGGESTED_PROMPTS.actions_with_approval)
+      expect(screen.getByRole("button", { name: p })).toBeInTheDocument();
+    expect(screen.queryByText(/Draft only/)).toBeNull();
   });
 });

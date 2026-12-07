@@ -14,13 +14,13 @@ let storeId: string;
 
 beforeAll(async () => {
   t = await createTestDb();
-  ({ storeId } = await seedStore(t.db, { asOf: AS_OF }));
+  ({ storeId } = await seedStore(t.db, { asOf: AS_OF, agentLevel: "actions_with_approval" }));
 });
 afterAll(() => t.drop());
 
 describe("real catalog through the loop", () => {
   it("every catalog tool converts to a strict spec", () => {
-    expect(toToolSpecs(catalog).map((s) => s.name)).toHaveLength(15);
+    expect(toToolSpecs(catalog).map((s) => s.name)).toHaveLength(17);
   });
 
   it("refunds order 1042 after approval, once, linked to the action", async () => {

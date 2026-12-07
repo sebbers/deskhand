@@ -13,7 +13,12 @@ import type {
   RunSummary,
   RunTrace,
   Session,
+  Settings,
   SubscriptionListItem,
+  SupportInbox,
+  SupportMessageDetail,
+  SupportStatus,
+  AgentLevel,
 } from "./types";
 
 export type ErrorCode =
@@ -125,8 +130,20 @@ export const api = {
   conversation: (id: string) => request<Conversation>("GET", `/api/conversations/${enc(id)}`),
 
   actions: (status?: "pending") => request<{ items: PendingAction[] }>("GET", `/api/actions${qs({ status })}`),
-  approve: (id: string) => request<DecideResponse>("POST", `/api/actions/${enc(id)}/approve`, {}),
+  /** D15: `editedText` replaces the drafted text of a reply; omitted, the stored input is executed as is. */
+  approve: (id: string, editedText?: string) =>
+    request<DecideResponse>("POST", `/api/actions/${enc(id)}/approve`, editedText === undefined ? {} : { editedText }),
   decline: (id: string) => request<DecideResponse>("POST", `/api/actions/${enc(id)}/decline`, {}),
+
+  supportMessages: (status: SupportStatus | null, limit = 100) =>
+    request<SupportInbox>("GET", `/api/support-messages${qs({ status, limit })}`),
+  supportMessage: (id: string) => request<SupportMessageDetail>("GET", `/api/support-messages/${enc(id)}`),
+  closeSupportMessage: (id: string) =>
+    request<{ messageId: string; status: "closed" }>("POST", `/api/support-messages/${enc(id)}/close`, {}),
+
+  settings: () => request<Settings>("GET", "/api/settings"),
+  setAgentLevel: (agentLevel: AgentLevel) =>
+    request<{ agentLevel: AgentLevel }>("POST", "/api/settings/agent-level", { agentLevel }),
 };
 
 export type Api = typeof api;

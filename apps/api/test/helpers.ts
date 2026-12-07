@@ -3,6 +3,7 @@
  * real model API), and small helpers for cookies, polling and SSE.
  */
 import { fakeProvider, type FakeTurn, type Provider } from "@deskhand/agent";
+import type { AgentLevel } from "@deskhand/store";
 import { createTestDb, type TestDb } from "@deskhand/store/testing";
 import type { FastifyInstance } from "fastify";
 import { buildApp } from "../src/app.js";
@@ -50,13 +51,31 @@ export async function setup(overrides: Partial<Config> = {}): Promise<Harness> {
   };
 }
 
-/** POST /api/demo and return the session cookie header value. */
-export async function demo(app: FastifyInstance): Promise<{ cookie: string; storeId: string }> {
+/**
+ * POST /api/demo and return the session cookie header value. A new demo store starts at agent
+ * level draft_only (D18). Most tests here exercise refunds and other guarded tools, so the helper
+ * moves the store to actions_with_approval through the settings route; pass "draft_only" to keep
+ * the default.
+ */
+export async function demo(
+  app: FastifyInstance,
+  agentLevel: AgentLevel = "actions_with_approval",
+): Promise<{ cookie: string; storeId: string }> {
   const res = await app.inject({ method: "POST", url: "/api/demo" });
   if (res.statusCode !== 201) throw new Error(`demo failed: ${res.statusCode} ${res.body}`);
   const set = res.cookies.find((c) => c.name === "dh_session");
   if (!set) throw new Error("no dh_session cookie");
-  return { cookie: `dh_session=${set.value}`, storeId: res.json<{ storeId: string }>().storeId };
+  const cookie = `dh_session=${set.value}`;
+  if (agentLevel !== "draft_only") {
+    const level = await app.inject({
+      method: "POST",
+      url: "/api/settings/agent-level",
+      headers: { cookie },
+      payload: { agentLevel },
+    });
+    if (level.statusCode !== 200) throw new Error(`setting the agent level failed: ${level.statusCode} ${level.body}`);
+  }
+  return { cookie, storeId: res.json<{ storeId: string }>().storeId };
 }
 
 export async function waitFor<T>(fn: () => Promise<T | null | undefined | false>, ms = 5000): Promise<T> {

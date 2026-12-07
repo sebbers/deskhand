@@ -149,6 +149,38 @@ describe("MCP over HTTP", () => {
     expect(await refunds1042(a.storeId)).toEqual([{ amount_cents: 12000 }]);
   });
 
+  it("D6: the preview a guarded tool returns wraps customer-written text; the approval card keeps it plain", async () => {
+    const client = await httpClient((await token(b.cookie)).token);
+    const order = body(await client.callTool({ name: "get_order", arguments: { orderNumber: 1214 } })) as {
+      payments: { id: string }[];
+    };
+    const proposed = body(
+      await client.callTool({
+        name: "refund_payment",
+        arguments: { paymentId: order.payments[1]!.id, amountCents: 4800, reason: "Duplicate charge" },
+      }),
+    ) as { actionId: string; summary: string; details: Record<string, unknown> };
+    // To the host's model: the name only inside the wrapper, and a pointer to it in the summary.
+    expect(proposed.details.customer).toEqual({ untrusted_customer_text: "Felix Brandt" });
+    expect(proposed.summary).toContain("[details.customer]");
+    expect(proposed.summary).toContain("$48.00");
+    expect(proposed.summary).not.toContain("Felix");
+    expect(proposed.details.customerEmail).toBe("felix.brandt@example.com");
+
+    // To staff in the web UI: the same action, as before.
+    const list = await h.app.inject({
+      method: "GET",
+      url: "/api/actions?status=pending",
+      headers: { cookie: b.cookie },
+    });
+    const card = list
+      .json<{ items: { id: string; summary: string; details: Record<string, unknown> }[] }>()
+      .items.find((x) => x.id === proposed.actionId)!;
+    expect(card.summary).toContain("Felix Brandt");
+    expect(card.details.customer).toBe("Felix Brandt");
+    await client.callTool({ name: "cancel_action", arguments: { actionId: proposed.actionId } });
+  });
+
   it("cancel_action declines a proposal; it can't be confirmed afterwards", async () => {
     const client = await httpClient((await token(a.cookie)).token);
     const cust = body(await client.callTool({ name: "find_customers", arguments: { query: "leon", limit: null } })) as {

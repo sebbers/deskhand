@@ -2,7 +2,7 @@
  * A test-only tool catalog over an in-memory store: one read, one write, one guarded tool.
  * The real catalog lives in src/tools (track A); these only exercise the loop and approvals.
  */
-import { StoreError, type Database } from "@deskhand/store";
+import { StoreError, type AgentLevel, type Database } from "@deskhand/store";
 import { z } from "zod";
 import { untrusted, type ToolDef } from "../src/types.js";
 
@@ -127,10 +127,18 @@ export function memoryCatalog() {
   };
 }
 
-export async function createStore(db: Database, name = "Test store"): Promise<string> {
+/**
+ * A bare store. The loop and approval tests exercise every tool kind, so it is created at
+ * actions_with_approval; pass "draft_only" (the default for new stores, D18) to test that level.
+ */
+export async function createStore(
+  db: Database,
+  name = "Test store",
+  agentLevel: AgentLevel = "actions_with_approval",
+): Promise<string> {
   const row = await db
     .insertInto("stores")
-    .values({ name, expires_at: null })
+    .values({ name, expires_at: null, agent_level: agentLevel })
     .returning("id")
     .executeTakeFirstOrThrow();
   return row.id;

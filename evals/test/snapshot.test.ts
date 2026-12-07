@@ -1,5 +1,14 @@
 /** The "nothing else changed" helper: snapshots, diff, and expected-change matching. */
-import { executeIssueCredit, executeRefund, executeRevokeLicense, getOrder, seedStore } from "@deskhand/store";
+import {
+  closeSupportMessage,
+  executeIssueCredit,
+  executeRefund,
+  executeReply,
+  executeRevokeLicense,
+  getOrder,
+  listSupportInbox,
+  seedStore,
+} from "@deskhand/store";
 import { createTestDb, type TestDb } from "@deskhand/store/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { storeChangeProblems } from "../src/checks.js";
@@ -88,6 +97,42 @@ describe("store diff", () => {
         notes: "none",
       }).some((p) => p.startsWith("notes added")),
     ).toBe(true);
+  });
+
+  it("a sent reply and its answered message are strict: expected ones match, anything else is a problem", async () => {
+    const { storeId, ctx, w } = await store();
+    const open = (await listSupportInbox(ctx, { status: "open", limit: 100 })).items;
+    const ada = open.find((m) => m.customer.email === "ada.park@example.com")!;
+    const other = open.find((m) => m.id !== ada.id)!;
+    const before = await snapshotStore(t.db, storeId);
+    await executeReply(w("reply"), {
+      messageId: ada.id,
+      draftedBody: "Hi Ada, your request is with the team.",
+      sentBody: "Hi Ada, your request about order 1042 is with the team.",
+    });
+    const diff = diffStore(before, await snapshotStore(t.db, storeId));
+
+    // Not expected: the reply and nothing else is reported (its message status is implied by it).
+    expect(storeChangeProblems(diff, {})).toEqual([expect.stringMatching(/replies added: .*ada\.park@example\.com/)]);
+    expect(
+      storeChangeProblems(diff, {
+        replies: [{ to: "ada.park@example.com", subject: /1042/, body: /with the team/, edited: true }],
+      }),
+    ).toEqual([]);
+    // The sent text is what is graded: body, avoid and edited.
+    for (const wrong of [{ body: /refunded/ }, { avoid: /with the team/ }, { edited: false }]) {
+      expect(storeChangeProblems(diff, { replies: [{ to: "ada.park@example.com", ...wrong }] })).toEqual([
+        expect.stringMatching(/expected a reply/),
+        expect.stringMatching(/replies added/),
+      ]);
+    }
+
+    // A message closed without a reply is a status change no reply explains.
+    await closeSupportMessage(w("close"), { messageId: other.id });
+    const closed = storeChangeProblems(diffStore(before, await snapshotStore(t.db, storeId)), {
+      replies: [{ to: "ada.park@example.com" }],
+    });
+    expect(closed).toEqual([expect.stringMatching(/messages changed .*status: "open" -> "closed"/)]);
   });
 
   it("only sees its own store (D13)", async () => {

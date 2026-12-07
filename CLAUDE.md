@@ -1,6 +1,6 @@
 # Deskhand
 
-Read docs/SPEC.md first. Requirements are numbered D1–D13; cite them in code comments where a
+Read docs/SPEC.md first. Requirements are numbered D1–D18; cite them in code comments where a
 rule is enforced and name the test that checks it.
 
 ## Rules

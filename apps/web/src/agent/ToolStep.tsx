@@ -1,4 +1,8 @@
-/** One tool call as a collapsible step: name, status, kind, duration; input and result on expand. */
+/**
+ * One tool call as a collapsible step: name, status, kind, duration; input and result on expand.
+ * A call refused by the store's agent level (D18) also gets a line for the staff member, outside
+ * the collapsed step, saying what to change to allow it.
+ */
 import { Badge, type BadgeTone } from "../components/Badge";
 import { JsonBlock } from "../components/JsonBlock";
 import { formatDuration, humanize } from "../lib/format";
@@ -31,7 +35,27 @@ export function StatusIcon({ status }: { status: ToolEntry["status"] }) {
   );
 }
 
+/** The error code of a call the agent level refused (packages/agent/src/level.ts). */
+export const AGENT_LEVEL_ERROR = "agent_level";
+
 export function ToolStep({ entry }: { entry: ToolEntry }) {
+  return (
+    <>
+      <ToolDetails entry={entry} />
+      {entry.error?.code === AGENT_LEVEL_ERROR ? (
+        <p className="notice notice-info tool-level-hint" role="note">
+          <strong>
+            Not done: {humanize(entry.name).toLowerCase()} is off at this store's agent level (Draft only).
+          </strong>{" "}
+          Nothing was changed. To let the assistant propose it, set <em>Agent level</em>, at the bottom left, to{" "}
+          <em>Actions with approval</em> and ask again. It will still wait for your approval.
+        </p>
+      ) : null}
+    </>
+  );
+}
+
+function ToolDetails({ entry }: { entry: ToolEntry }) {
   return (
     <details className={`tool-step tool-step-${entry.status}`}>
       <summary>

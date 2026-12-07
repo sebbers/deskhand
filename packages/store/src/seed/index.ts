@@ -10,7 +10,7 @@
 import { randomUUID } from "node:crypto";
 import { sql, type Insertable } from "kysely";
 import type { Database } from "../database.js";
-import type { DB } from "../types.js";
+import type { AgentLevel, DB } from "../types.js";
 import { addDays, DAY_MS, isoDate } from "../services/context.js";
 import { proration } from "../services/policy.js";
 import {
@@ -31,6 +31,11 @@ export interface SeedOptions {
   seed?: number;
   isDemo?: boolean;
   expiresAt?: Date | null;
+  /**
+   * D18. Default "draft_only": a new store starts with the agent limited to lookups and drafted
+   * replies. Eval tasks and tests that exercise refunds etc. pass "actions_with_approval".
+   */
+  agentLevel?: AgentLevel;
 }
 
 export const SEED_ORDER_COUNT = 220;
@@ -167,30 +172,51 @@ const PARTIAL_REASONS = [
   "Partial refund: price match",
   "Partial refund: customer downgraded seats",
 ];
-const MESSAGE_TEMPLATES: { subject: string; body: string }[] = [
+const MESSAGE_TEMPLATES: { subject: string; body: string; reply: string }[] = [
   {
     subject: "Invoice for order {n}",
     body: "Hi, could you send an invoice for order {n} with our company address on it? Thanks, {first}",
+    reply: "Hi {first},\n\nThe invoice for order {n} is on its way to this address.\n\nFieldmark Type",
   },
   {
     subject: "Activation on a new laptop",
     body: "I got a new laptop and the installer says I've hit the activation limit. Can you help me move it over?",
+    reply:
+      "Hi {first},\n\nWe've freed the seat your old laptop was using, so the installer will activate on the new one.\n\nFieldmark Type",
   },
   {
     subject: "Web font on a staging domain",
     body: "Can we use our web font subscription on our staging domain as well as production?",
+    reply: "Hi {first},\n\nYes: a staging copy of the same site is covered by your subscription.\n\nFieldmark Type",
   },
-  { subject: "Receipt never arrived", body: "I didn't get a receipt for order {n}. Could you resend it?" },
-  { subject: "Education pricing?", body: "Do you offer a discount for design students? I teach a typography class." },
+  {
+    subject: "Receipt never arrived",
+    body: "I didn't get a receipt for order {n}. Could you resend it?",
+    reply:
+      "Hi {first},\n\nWe've resent the receipt for order {n}. Check your spam folder if it doesn't show up.\n\nFieldmark Type",
+  },
+  {
+    subject: "Education pricing?",
+    body: "Do you offer a discount for design students? I teach a typography class.",
+    reply:
+      "Hi {first},\n\nWe do. Reply with your school's name and we'll send the education price list.\n\nFieldmark Type",
+  },
   {
     subject: "Language support",
     body: "Does {font} support Vietnamese and Polish? Planning a multilingual project.",
+    reply: "Hi {first},\n\nThe full character set is listed on each font's page under Languages.\n\nFieldmark Type",
   },
   {
     subject: "Upgrade from desktop to web",
     body: "We bought the desktop license (order {n}) and now need it on our website too. What are the options?",
+    reply:
+      "Hi {first},\n\nThe web version is a separate yearly subscription; your desktop license from order {n} stays as it is.\n\nFieldmark Type",
   },
-  { subject: "Change billing email", body: "Please send future receipts to my work address instead." },
+  {
+    subject: "Change billing email",
+    body: "Please send future receipts to my work address instead.",
+    reply: "Hi {first},\n\nPlease reply with the address you'd like us to use and we'll update it.\n\nFieldmark Type",
+  },
 ];
 
 interface Rows {
@@ -206,6 +232,7 @@ interface Rows {
   credits: Insertable<DB["credits"]>[];
   notes: Insertable<DB["notes"]>[];
   support_messages: Insertable<DB["support_messages"]>[];
+  support_replies: Insertable<DB["support_replies"]>[];
 }
 
 export function anchorOf(asOf: string): number {
@@ -250,6 +277,7 @@ export function buildSeedRows(storeId: string, opts: { asOf: string; seed?: numb
     credits: [],
     notes: [],
     support_messages: [],
+    support_replies: [],
   };
 
   // Products
@@ -691,24 +719,82 @@ export function buildSeedRows(storeId: string, opts: { asOf: string; seed?: numb
     });
   }
   const recent = randomOrders.filter((o) => ageDays(o) < 60);
+  // D16: the story fixtures above stay open (they are what staff draft replies to). Random messages
+  // a week old or more are history: answered by staff with a stored reply, or (every fourth) closed
+  // without one. Status comes from the message's age and position, not from extra random draws, so
+  // the customers, orders and message texts of a seed are the same as before statuses existed.
+  const HISTORY_DAYS = 7;
+  const history: SeedHistoryEntry[] = [];
   for (let i = 0; i < 24; i++) {
     const o = pick(recent);
     const tpl = pick(MESSAGE_TEMPLATES);
-    const fill = (s: string) =>
-      s
-        .replaceAll("{n}", String(o.number))
-        .replaceAll("{first}", o.cust.first)
-        .replaceAll("{font}", pick(PRODUCTS).name.split(" ").slice(0, 2).join(" "));
-    rows.support_messages.push({
+    // One font draw for the subject and one for the body, in that order (the draw sequence is part of the seed).
+    const font = () => pick(PRODUCTS).name.split(" ").slice(0, 2).join(" ");
+    const fill = (s: string, f = "") =>
+      s.replaceAll("{n}", String(o.number)).replaceAll("{first}", o.cust.first).replaceAll("{font}", f);
+    const subject = fill(tpl.subject, font());
+    const body = fill(tpl.body, font());
+    const received = latest(new Date(Math.max(o.createdAt.getTime() + DAY_MS, base - int(1, 40) * DAY_MS)));
+    const message: Insertable<DB["support_messages"]> & { id: string } = {
       id: randomUUID(),
       store_id: storeId,
       customer_id: o.cust.id,
-      subject: fill(tpl.subject),
-      body: fill(tpl.body),
-      received_at: latest(new Date(Math.max(o.createdAt.getTime() + DAY_MS, base - int(1, 40) * DAY_MS))),
-    });
+      subject,
+      body,
+      received_at: received,
+    };
+    rows.support_messages.push(message);
+    const handledAt = latest(new Date(received.getTime() + DAY_MS));
+    const answer = () => {
+      message.status = "answered";
+      message.answered_by = "staff";
+      message.answered_at = handledAt;
+      const text = fill(tpl.reply);
+      rows.support_replies.push({
+        id: randomUUID(),
+        store_id: storeId,
+        message_id: message.id,
+        pending_action_id: null,
+        outbox_email_id: null, // seeded history: sent before this store had an outbox
+        to_email: o.cust.email,
+        subject: `Re: ${subject}`,
+        drafted_body: text,
+        sent_body: text,
+        sent_by: "staff",
+        created_at: handledAt,
+      });
+    };
+    history.push({ received, isOpen: () => (message.status ?? "open") === "open", answer });
+    if (base - received.getTime() < HISTORY_DAYS * DAY_MS) continue;
+    if (i % 4 === 3) {
+      message.status = "closed";
+      message.closed_by = "staff";
+      message.closed_at = handledAt;
+    } else {
+      answer();
+    }
   }
+  // Every seed has at least one answered message with a stored reply.
+  if (rows.support_replies.length === 0) answerOldestOpen(history);
   return rows;
+}
+
+export interface SeedHistoryEntry {
+  received: Date;
+  isOpen: () => boolean;
+  answer: () => void;
+}
+
+/**
+ * Answers the oldest message that is still open. A closed one is skipped: answering it would leave
+ * closed_by/closed_at on an answered row, which the status check constraint rejects (D16).
+ * Returns false when no message is open. Test: test/seed.test.ts.
+ */
+export function answerOldestOpen(history: readonly SeedHistoryEntry[]): boolean {
+  const oldest = history.filter((h) => h.isOpen()).sort((a, b) => a.received.getTime() - b.received.getTime())[0];
+  if (!oldest) return false;
+  oldest.answer();
+  return true;
 }
 
 const CHUNK = 500;
@@ -721,6 +807,7 @@ export async function seedStore(db: Database, opts: SeedOptions): Promise<{ stor
         name: opts.name ?? "Fieldmark Type",
         is_demo: opts.isDemo ?? false,
         expires_at: opts.expiresAt ?? null,
+        agent_level: opts.agentLevel ?? "draft_only",
       })
       .returning("id")
       .executeTakeFirstOrThrow();
@@ -738,6 +825,7 @@ export async function seedStore(db: Database, opts: SeedOptions): Promise<{ stor
       "credits",
       "notes",
       "support_messages",
+      "support_replies",
     ];
     for (const table of order) {
       const list = rows[table] as unknown[];

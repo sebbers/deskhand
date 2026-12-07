@@ -56,11 +56,20 @@ export function startErrorMessage(err: unknown): string {
   return `Couldn't start the run: ${errorMessage(err)}`;
 }
 
+export type FreshStart = { started: true } | { started: false; reason: "busy" | "failed"; message: string };
+
 export interface Conversation {
   state: ChatState;
   /** True while restoring a conversation after a reload. */
   restoring: boolean;
+  /** Starts a run in the current conversation. False when it did not start. */
   send: (text: string) => Promise<boolean>;
+  /**
+   * Starts a run in a new conversation (the Support inbox's "Draft a reply" starts each draft in
+   * its own). The current conversation is dropped only once the run has started: when it can't
+   * start, the answer says whether the assistant was busy or the start failed, and nothing changes.
+   */
+  startFresh: (text: string) => Promise<FreshStart>;
   stop: () => Promise<void>;
   newConversation: () => void;
   markDecided: (actionId: string, decision: "approved" | "declined", ok: boolean | null) => void;
@@ -118,6 +127,8 @@ export function useConversation(opts: { onUnauthenticated?: () => void } = {}): 
           dispatch({ type: "event", runId, event, receivedAt: Date.now() });
           if (type === "approval_requested" || type === "approval_resolved") {
             void queryClient.invalidateQueries({ queryKey: ["actions"] });
+            // A drafted or sent reply changes what the Support inbox shows for its message.
+            void queryClient.invalidateQueries({ queryKey: ["support"] });
           }
           if (type === "run_finished") {
             es.close();
@@ -218,10 +229,11 @@ export function useConversation(opts: { onUnauthenticated?: () => void } = {}): 
       const message = text.trim();
       const s = stateRef.current;
       if (!message || s.activeRunId || s.starting) return false;
+      const previous = s.conversationId;
       const localKey = `${Date.now()}-${s.counter}`;
       dispatch({ type: "user_message", localKey, text: message });
       try {
-        const { runId, conversationId } = await api.startRun(message, s.conversationId);
+        const { runId, conversationId } = await api.startRun(message, previous);
         writeStoredId(conversationId);
         dispatch({ type: "run_created", localKey, runId, conversationId });
         connect(runId, 0);
@@ -233,7 +245,37 @@ export function useConversation(opts: { onUnauthenticated?: () => void } = {}): 
         return false;
       }
     },
-    [connect, handleError, queryClient],
+    [connect, disconnect, handleError, queryClient],
+  );
+
+  const startFresh = useCallback(
+    async (text: string): Promise<FreshStart> => {
+      const message = text.trim();
+      const s = stateRef.current;
+      if (!message || s.activeRunId || s.starting) {
+        return { started: false, reason: "busy", message: "A run is already in progress." };
+      }
+      dispatch({ type: "starting", value: true });
+      let created: { runId: string; conversationId: string };
+      try {
+        created = await api.startRun(message, null);
+      } catch (err) {
+        handleError(err);
+        dispatch({ type: "starting", value: false });
+        return { started: false, reason: "failed", message: startErrorMessage(err) };
+      }
+      // The run exists: only now leave the conversation that was open.
+      disconnect();
+      writeStoredId(created.conversationId);
+      const localKey = `${Date.now()}-fresh`;
+      dispatch({ type: "reset" });
+      dispatch({ type: "user_message", localKey, text: message });
+      dispatch({ type: "run_created", localKey, runId: created.runId, conversationId: created.conversationId });
+      connect(created.runId, 0);
+      void queryClient.invalidateQueries({ queryKey: ["runs"] });
+      return { started: true };
+    },
+    [connect, disconnect, handleError, queryClient],
   );
 
   const stop = useCallback(async () => {
@@ -258,5 +300,5 @@ export function useConversation(opts: { onUnauthenticated?: () => void } = {}): 
     dispatch({ type: "approval_decided", actionId, decision, ok });
   }, []);
 
-  return { state, restoring, send, stop, newConversation, markDecided };
+  return { state, restoring, send, startFresh, stop, newConversation, markDecided };
 }

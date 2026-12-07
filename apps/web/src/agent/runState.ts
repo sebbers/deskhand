@@ -83,6 +83,8 @@ export interface ChatState {
 
 export type ChatAction =
   | { type: "reset"; conversationId?: string | null }
+  /** A run is being started before anything is shown for it (a fresh conversation, see startFresh). */
+  | { type: "starting"; value: boolean }
   | { type: "user_message"; localKey: string; text: string }
   | { type: "run_created"; localKey: string; runId: string; conversationId: string }
   | { type: "run_not_started"; localKey: string; message: string }
@@ -152,6 +154,9 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
   switch (action.type) {
     case "reset":
       return initialChatState(action.conversationId ?? null);
+
+    case "starting":
+      return { ...state, starting: action.value };
 
     case "user_message":
       return {

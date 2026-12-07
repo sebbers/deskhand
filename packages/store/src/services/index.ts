@@ -7,4 +7,5 @@ export * from "./licenses.js";
 export * from "./subscriptions.js";
 export * from "./credits.js";
 export * from "./notes.js";
+export * from "./support.js";
 export * from "./admin.js";

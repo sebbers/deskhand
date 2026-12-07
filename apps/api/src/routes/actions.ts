@@ -34,7 +34,12 @@ export function actionView(a: PendingAction, now: Date) {
 }
 
 export function actionRoutes(ctx: AppContext) {
-  const decide = async (storeId: string, actionId: string, decision: "approved" | "declined") => {
+  const decide = async (
+    storeId: string,
+    actionId: string,
+    decision: "approved" | "declined",
+    editedText?: string | null,
+  ) => {
     const action = await getPendingAction(ctx.db, storeId, actionId);
     if (!action) throw notFound("action");
     const live = action.runId ? ctx.registry.byId(action.runId) : undefined;
@@ -46,13 +51,16 @@ export function actionRoutes(ctx: AppContext) {
         decidedBy: "staff",
         tools: ctx.tools,
         now: ctx.now(),
+        editedText,
       });
       live?.resolveDecision(actionId, decision);
       return result;
     } catch (err) {
-      // A conflict means someone else decided it (and told the run). Anything else may have left
+      // A conflict means someone else decided it (and told the run). A rejected edit (D15) decided
+      // nothing: the action is still pending and the run keeps waiting. Anything else may have left
       // the action failed: let the run read the outcome rather than wait forever.
-      if (!(err instanceof StoreError && err.code === "conflict")) live?.resolveDecision(actionId, decision);
+      const undecided = err instanceof StoreError && (err.code === "conflict" || err.code === "invalid");
+      if (!undecided) live?.resolveDecision(actionId, decision);
       throw err;
     }
   };
@@ -75,7 +83,9 @@ export function actionRoutes(ctx: AppContext) {
     app.post("/api/actions/:id/approve", async (request) => {
       const { storeId } = currentSession(request);
       const { id } = parse(z.object({ id: z.string().max(100) }), request.params);
-      const r = await decide(storeId, id, "approved");
+      // D15: the approver may send their own text for a reply; the draft stays stored.
+      const body = parse(z.object({ editedText: z.string().max(20_000).nullish() }), request.body ?? {});
+      const r = await decide(storeId, id, "approved", body.editedText);
       return { actionId: r.actionId, status: r.status, result: r.result, error: r.error };
     });
 

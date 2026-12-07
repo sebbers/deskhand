@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "eval": "tsx src/run.ts",
+    "simulate": "tsx src/simulate.ts",
     "eval:compare": "tsx src/compare.ts",
     "eval:md": "tsx src/report-md.ts"
   },

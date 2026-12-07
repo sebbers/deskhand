@@ -57,6 +57,13 @@ export function terminalSummary(report: EvalReport, summary: Summary = summarize
     `cost: ${formatMicros(o.costMicros)} agent${o.judgeCostMicros ? ` + ${formatMicros(o.judgeCostMicros)} judge` : ""}, ${formatMicros(o.costPerTaskMicros)} per task`,
     `model latency per attempt: p50 ${ms(o.p50LatencyMs)}, p95 ${ms(o.p95LatencyMs)}; wall clock p50 ${ms(o.p50WallMs)}, p95 ${ms(o.p95WallMs)}`,
   ];
+  lines.push(...failureLines(report));
+  return lines.join("\n");
+}
+
+/** Every attempt that did not pass, with its reasons and run ids ("" when all passed). */
+export function failureLines(report: EvalReport): string[] {
+  const lines: string[] = [];
   const bad = report.attempts.filter((a) => a.status !== "pass");
   if (bad.length) {
     lines.push("", "Failures:");
@@ -66,7 +73,7 @@ export function terminalSummary(report: EvalReport, summary: Summary = summarize
       for (const w of why) lines.push(`    - ${w}`);
     }
   }
-  return lines.join("\n");
+  return lines;
 }
 
 /** A path the user typed, relative to where they ran npm (npm -w runs scripts in the package dir). */

@@ -6,6 +6,8 @@ export * from "./pricing.js";
 export * from "./prompt.js";
 export * from "./loop.js";
 export * from "./actions.js";
+export * from "./level.js";
+export * from "./preview.js";
 export {
   createRun,
   getRun,

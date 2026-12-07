@@ -29,7 +29,9 @@ don't build SQL.
 | `listOrders(ctx, { customerId?, from?, to?, limit? })` | newest first, max 50 |
 | `getSubscription(ctx, id)` | `daysRemaining`, `proratedRefundIfCanceledNowCents` |
 | `getLicense(ctx, { id?, key? })` | `seatsUsed`, `seatsFree`, active activations (20) |
-| `listSupportMessages(ctx, customerId \| null, limit?)` | max 20 |
+| `listSupportMessages(ctx, customerId \| null, limit?)` | max 20; each with `status` and `answeredAt` (D16) |
+| `getSupportMessage(ctx, messageId)` | one message with `status`, who answered or closed it and when, and `replies` (drafted and sent text, D15) |
+| `listSupportInbox(ctx, { status?, customerId?, limit? })` | the inbox page: newest first, max 100, `counts` per status |
 | `addNote(wctx, { customerId, order, body, author })` | needs a customer or an order |
 | `resendReceipt(wctx, { order })` | inserts into `outbox_emails` |
 | `deactivateActivation(wctx, { activationId })` | frees one seat |
@@ -38,6 +40,20 @@ don't build SQL.
 | `previewCancelSubscription` / `executeCancelSubscription({ subscriptionId, when })` | `period_end` sets the flag; `now` cancels and refunds `floor(price × daysRemaining / totalDays)` against the order payment (locked), capped at what is refundable |
 | `previewIssueCredit` / `executeIssueCredit({ customerId, amountCents, reason })` | ≤ $500.00 per credit (`limit`); no redemptions in v1, balance = sum |
 | `previewChangeSeats` / `executeChangeSeats({ licenseId, seats })` | 1–100, ≠ current, ≥ active activations, license active; free in v1 |
+| `previewReply(ctx, { messageId, body })` / `executeReply(wctx, { messageId, draftedBody, sentBody })` | D14–D16: the message row is locked and must be open; writes one `outbox_emails` row ("Re: …" to the customer) and one `support_replies` row with both texts, marks the message answered by `actor`. Body 1–5000 characters. The preview carries the full text, the recipient and the message |
+| `closeSupportMessage(wctx, { messageId })` | D16: open → closed, no email; answered or closed already is `invalid` |
+| `getAgentLevel({ db, storeId })` / `setAgentLevel({ db, storeId }, level)` | D18. A plain setting, so no idempotency key: setting the same level twice is the same state |
 
 `proration(priceCents, periodStart, periodEnd, now)`: days remaining counts from today's UTC date to period end
 (today counts as used), clamped to the period; the refund rounds down to the cent.
+
+## Support desk tables (migration 0003)
+
+- `support_messages` gains `status` (`open` | `answered` | `closed`), `answered_by`/`answered_at` and
+  `closed_by`/`closed_at`. A check constraint keeps them consistent with the status.
+- `support_replies`: one row per reply sent, `unique (message_id)`, so a message is answered at most once.
+  `drafted_body` is what the agent proposed, `sent_body` is what the approver sent, and `edited` is generated
+  from the two. `pending_action_id` links the approval; `outbox_email_id` links the email (null for replies the
+  seed wrote as history).
+- `stores.agent_level` (`draft_only` | `actions_with_approval`). The column default is `draft_only`. Stores that
+  existed when the migration ran keep `actions_with_approval`, which is how they behaved before it.
