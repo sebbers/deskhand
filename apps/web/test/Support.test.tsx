@@ -105,7 +105,11 @@ describe("SupportMessagePage", () => {
     expect(quote.querySelector("b")).toBeNull();
 
     await userEvent.click(screen.getByRole("button", { name: "Draft a reply" }));
-    expect(askAgent).toHaveBeenCalledWith(`Draft a reply to support message ${ID}.`);
+    // What the assistant is sent, and what the chat shows for it (people read the second).
+    expect(askAgent).toHaveBeenCalledWith(
+      `Draft a reply to support message ${ID}.`,
+      "Draft a reply to Ada Park: \u201cRefund for order 1042\u201d",
+    );
     // The request carries the id only: no customer-written text in the staff channel.
     expect(draftRequest(ID)).not.toMatch(/Refund|Ignore/);
     expect(screen.getByRole("status")).toHaveTextContent("Asked the assistant for a draft");

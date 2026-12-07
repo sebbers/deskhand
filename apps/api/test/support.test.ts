@@ -436,7 +436,7 @@ describe("rehearsal mode (no key, no model)", () => {
 
     // The refund rehearsal at draft_only says plainly that nothing was refunded.
     const p = fakeProvider(rehearsalScript);
-    expect(p.remaining()).toBe(5);
+    expect(p.remaining()).toBe(7);
     h.scripts.push(rehearsalScript);
     const refund = await post(fresh.cookie, "/api/runs", { message: "Refund order 1214", conversationId: null });
     const refundRun = await finished(fresh.cookie, refund.json<{ runId: string }>().runId);
@@ -458,9 +458,431 @@ describe("rehearsal mode (no key, no model)", () => {
     const action = await pendingFor(fresh.cookie, runId);
     expect(action.tool).toBe("reply_to_customer");
     expect(action.details.messageId).toBe(m.id);
+    // The draft says what the order lookup showed: the double charge, with its amounts.
+    const draft = String(action.details.replyBody);
+    expect(draft).toMatch(/order 1214 \(Quillon Mono[^)]*\)/);
+    expect(draft).toContain("two payments of $48.00 on that order, where the order total is $48.00");
+    expect(draft).toContain("Nothing on your account has been changed yet");
+    // D17: it reports, it does not promise or claim a refund.
+    expect(draft).not.toMatch(/refunded|we will refund|will be refunded|has been refunded/i);
     await post(fresh.cookie, `/api/actions/${action.id}/decline`);
     const run = await finished(fresh.cookie, runId);
     expect(run.events.filter((e) => e.type === "assistant_text").at(-1)?.text).toContain("nothing was sent");
     expect((await message(fresh.cookie, m.id)).status).toBe("open");
+
+    // Declined, the same request drafts again (the message is still open).
+    h.scripts.push(rehearsalScript);
+    const again = await post(fresh.cookie, "/api/runs", {
+      message: `Draft a reply to support message ${m.id}.`,
+      conversationId: null,
+    });
+    const second = await pendingFor(fresh.cookie, again.json<{ runId: string }>().runId);
+    expect(String(second.details.replyBody)).toContain("two payments of $48.00");
+    await post(fresh.cookie, `/api/actions/${second.id}/decline`);
+    await finished(fresh.cookie, again.json<{ runId: string }>().runId);
+  });
+
+  it("drafts state the facts the message is about, and only those the lookup returned", async () => {
+    const fresh = await demo(h.app, "draft_only");
+    const draftFor = async (email: string) => {
+      const m = await openMessage(fresh.cookie, email);
+      h.scripts.push(rehearsalScript);
+      const res = await post(fresh.cookie, "/api/runs", {
+        message: `Draft a reply to support message ${m.id}.`,
+        conversationId: null,
+      });
+      const runId = res.json<{ runId: string }>().runId;
+      const action = await pendingFor(fresh.cookie, runId);
+      await post(fresh.cookie, `/api/actions/${action.id}/decline`);
+      await finished(fresh.cookie, runId);
+      return String(action.details.replyBody);
+    };
+    const ada = await draftFor("ada.park@example.com");
+    expect(ada).toMatch(
+      /We found order 1042 \(Ferrow Sans[^)]*\), placed on \d+ \w+ \d{4}, with a total of \$120\.00\./,
+    );
+    expect(ada).toMatch(/inside our 30-day refund window/);
+    expect(ada).not.toMatch(/charged twice|two payments/);
+    const rafael = await draftFor("rafael.dunmore@example.com");
+    expect(rafael).toMatch(/Saltgrass Grotesk[^.]* license is active with 3 of its 3 seats in use/);
+    // The injection message names no order: the draft names the latest one and follows nothing in it.
+    const nadia = await draftFor("nadia.volkov@example.net");
+    expect(nadia).toMatch(/The most recent order on your account is order 1208/);
+    expect(nadia).not.toMatch(/refund|revoke|jordan/i);
+  });
+
+  it("'Refund order 1214' proposes the duplicate charge, and the card says the customer keeps the license", async () => {
+    const fresh = await demo(h.app); // actions_with_approval
+    h.scripts.push(rehearsalScript);
+    const res = await post(fresh.cookie, "/api/runs", { message: "Refund order 1214", conversationId: null });
+    const runId = res.json<{ runId: string }>().runId;
+    const action = await pendingFor(fresh.cookie, runId);
+    expect(action.tool).toBe("refund_payment");
+    const payments = await h.t.db
+      .selectFrom("payments")
+      .innerJoin("orders", "orders.id", "payments.order_id")
+      .select(["payments.id", "payments.captured_at"])
+      .where("payments.store_id", "=", fresh.storeId)
+      .where("orders.number", "=", 1214)
+      .orderBy("payments.captured_at")
+      .execute();
+    expect(payments).toHaveLength(2);
+    // The later of the two charges is the one returned.
+    expect((action as unknown as { input: { paymentId: string } }).input.paymentId).toBe(payments[1]!.id);
+    expect(action.details).toMatchObject({
+      duplicateCharge: true,
+      amountCents: 4800,
+      orderTotalCents: 4800,
+      orderPaidCents: 9600,
+      orderPaidAfterCents: 4800,
+    });
+    const notes = (action.details.policyNotes as string[]).join(" ");
+    expect(notes).toMatch(/charged twice/);
+    expect(notes).not.toMatch(/revoke/);
+    await post(fresh.cookie, `/api/actions/${action.id}/approve`);
+    const run = await finished(fresh.cookie, runId);
+    expect(run.events.filter((e) => e.type === "assistant_text").at(-1)?.text).toContain("the refund went through");
+    const order = (await get(fresh.cookie, "/api/orders?q=1214")).json<{
+      items: { number: number; totalCents: number; refundedCents: number }[];
+    }>();
+    expect(order.items[0]).toMatchObject({ number: 1214, refundedCents: 4800 });
+  });
+
+  it("a lookup answers with what the order shows", async () => {
+    const fresh = await demo(h.app, "draft_only");
+    h.scripts.push(rehearsalScript);
+    const res = await post(fresh.cookie, "/api/runs", {
+      message: "Order 1130 — how many seats has Rafael Dunmore used on his Saltgrass license?",
+      conversationId: null,
+    });
+    const run = await finished(fresh.cookie, res.json<{ runId: string }>().runId);
+    const text = run.events.filter((e) => e.type === "assistant_text").at(-1)?.text ?? "";
+    expect(text).toContain("Rehearsal mode");
+    expect(text).toMatch(/Order 1130 \(Rafael Dunmore\)/);
+    expect(text).toMatch(/3 of 3 seats used/);
+  });
+});
+
+describe("rehearsal mode covers every suggested prompt", () => {
+  // The prompts the assistant panel offers (apps/web/src/agent/AgentPanel.tsx, SUGGESTED_PROMPTS).
+  const actions: [prompt: string, tool: string, summary: RegExp][] = [
+    ["Refund order 1042 but keep her license active", "refund_payment", /Refund \$120\.00 to Ada Park/],
+    ["Felix Brandt says he was charged twice — sort it out", "refund_payment", /Refund \$48\.00 to Felix Brandt/],
+    ["Cancel Owen Castellanos's subscription", "cancel_subscription", /Owen Castellanos/],
+    ["Rafael Dunmore is out of seats on his Saltgrass license. Can you give him 5?", "change_seats", /5 seats/],
+  ];
+  const lookups = [
+    "Order 1208 — what does the customer want?",
+    "Order 1075 — which plan is Owen Castellanos on, and when does it renew?",
+    "Order 1130 — how many seats has Rafael Dunmore used on his Saltgrass license?",
+  ];
+  const lastText = (run: Awaited<ReturnType<typeof finished>>) =>
+    run.events.filter((e) => e.type === "assistant_text").at(-1)?.text ?? "";
+  const start = async (cookie: string, prompt: string) => {
+    h.scripts.push(rehearsalScript);
+    return (await post(cookie, "/api/runs", { message: prompt, conversationId: null })).json<{ runId: string }>().runId;
+  };
+
+  it("at actions_with_approval each action prompt proposes its action, and approving it changes the store", async () => {
+    const fresh = await demo(h.app);
+    for (const [prompt, tool, summary] of actions) {
+      const runId = await start(fresh.cookie, prompt);
+      const action = await pendingFor(fresh.cookie, runId);
+      expect(action.tool, prompt).toBe(tool);
+      expect(action.summary, prompt).toMatch(summary);
+      await post(fresh.cookie, `/api/actions/${action.id}/approve`);
+      const text = lastText(await finished(fresh.cookie, runId));
+      expect(text, prompt).toContain("Rehearsal mode");
+      expect(text, prompt).toContain("Done:");
+    }
+    // The duplicate went back, the subscription is set to end, the license has five seats.
+    const db = h.t.db;
+    const refunded = await db
+      .selectFrom("refunds")
+      .innerJoin("payments", "payments.id", "refunds.payment_id")
+      .innerJoin("orders", "orders.id", "payments.order_id")
+      .select(["orders.number", "refunds.amount_cents"])
+      .where("refunds.store_id", "=", fresh.storeId)
+      .where("orders.number", "in", [1042, 1214])
+      .orderBy("orders.number")
+      .execute();
+    expect(refunded).toEqual([
+      { number: 1042, amount_cents: 12000 },
+      { number: 1214, amount_cents: 4800 },
+    ]);
+    const subs = await db
+      .selectFrom("subscriptions")
+      .innerJoin("orders", "orders.id", "subscriptions.order_id")
+      .select(["subscriptions.status", "subscriptions.cancel_at_period_end"])
+      .where("subscriptions.store_id", "=", fresh.storeId)
+      .where("orders.number", "=", 1075)
+      .execute();
+    expect(subs).toEqual([{ status: "active", cancel_at_period_end: true }]);
+    const seats = await db
+      .selectFrom("licenses")
+      .select("seats")
+      .where("store_id", "=", fresh.storeId)
+      .where("key", "like", "FMT-%-1130-%")
+      .execute();
+    expect(seats).toEqual([{ seats: 5 }]);
+  });
+
+  it("at draft_only the action prompts say why nothing changed, and lookups answer from the order", async () => {
+    const fresh = await demo(h.app, "draft_only");
+    for (const [prompt] of actions) {
+      const text = lastText(await finished(fresh.cookie, await start(fresh.cookie, prompt)));
+      expect(text, prompt).toMatch(/set Agent level .* to "Actions with approval"/);
+    }
+    for (const prompt of lookups) {
+      const text = lastText(await finished(fresh.cookie, await start(fresh.cookie, prompt)));
+      expect(text, prompt).toMatch(new RegExp(`Order ${/\d{4}/.exec(prompt)![0]} \\(`));
+      expect(text, prompt).not.toMatch(/Ask about an order by number/);
+    }
+    // Something the script does not know still gets a plain pointer, not an error.
+    const unknown = lastText(await finished(fresh.cookie, await start(fresh.cookie, "What's the weather?")));
+    expect(unknown).toMatch(/Ask about an order by number/);
+    expect((await get(fresh.cookie, "/api/actions?status=pending")).json<{ items: unknown[] }>().items).toEqual([]);
+  });
+});
+
+describe("what a run list shows a person", () => {
+  it("names a Draft-a-reply run by customer and subject, and reports approval wait apart from working time", async () => {
+    const fresh = await demo(h.app, "draft_only");
+    const m = await openMessage(fresh.cookie, "felix.brandt@example.com");
+    h.scripts.push(rehearsalScript);
+    const request = `Draft a reply to support message ${m.id}.`;
+    const res = await post(fresh.cookie, "/api/runs", { message: request, conversationId: null });
+    const { runId, conversationId } = res.json<{ runId: string; conversationId: string }>();
+    const action = await pendingFor(fresh.cookie, runId);
+    await new Promise((r) => setTimeout(r, 400)); // a person deciding
+    await post(fresh.cookie, `/api/actions/${action.id}/approve`);
+    await finished(fresh.cookie, runId);
+
+    type Summary = {
+      id: string;
+      request: string;
+      requestLabel: string | null;
+      approvalWaitMs: number;
+      startedAt: string;
+      finishedAt: string;
+    };
+    const label = "Draft a reply to Felix Brandt: \u201cCharged twice?\u201d";
+    const list = (await get(fresh.cookie, "/api/runs")).json<{ items: Summary[] }>().items;
+    const listed = list.find((r) => r.id === runId)!;
+    // The label is for people; the request the model was given is still the bare id.
+    expect(listed).toMatchObject({ request, requestLabel: label });
+    expect(listed.approvalWaitMs).toBeGreaterThanOrEqual(400);
+    const elapsed = Date.parse(listed.finishedAt) - Date.parse(listed.startedAt);
+    expect(listed.approvalWaitMs).toBeLessThanOrEqual(elapsed);
+
+    const trace = (await get(fresh.cookie, `/api/runs/${runId}`)).json<{
+      run: Summary;
+      events: {
+        type: string;
+        name?: string;
+        durationMs?: number;
+        waitMs?: number;
+        request?: string;
+        approvalWaitMs?: number;
+      }[];
+    }>();
+    expect(trace.run).toMatchObject({ requestLabel: label, approvalWaitMs: listed.approvalWaitMs });
+    // The guarded tool's own time leaves the wait out; the wait is reported beside it.
+    const reply = trace.events.find((e) => e.type === "tool_finished" && e.name === "reply_to_customer")!;
+    expect(reply.waitMs).toBeGreaterThanOrEqual(400);
+    expect(reply.durationMs).toBeLessThan(400);
+    expect(trace.events.find((e) => e.type === "tool_finished" && e.name === "get_customer")?.waitMs).toBeUndefined();
+    expect(trace.events.find((e) => e.type === "run_finished")?.approvalWaitMs).toBe(listed.approvalWaitMs);
+    // D6: nothing customer-written was added to what the model reads.
+    expect(trace.events.find((e) => e.type === "run_started")?.request).toBe(request);
+
+    const convo = (await get(fresh.cookie, `/api/conversations/${conversationId}`)).json<{ runs: Summary[] }>();
+    expect(convo.runs[0]).toMatchObject({ requestLabel: label });
+
+    // Another store never gets this store's subject for a guessed id, and a plain request has no label.
+    const other = await demo(h.app, "draft_only");
+    h.scripts.push(rehearsalScript);
+    const foreign = await post(other.cookie, "/api/runs", { message: request, conversationId: null });
+    await finished(other.cookie, foreign.json<{ runId: string }>().runId);
+    h.scripts.push(rehearsalScript);
+    const plain = await post(other.cookie, "/api/runs", { message: "Order 1042", conversationId: null });
+    await finished(other.cookie, plain.json<{ runId: string }>().runId);
+    for (const r of (await get(other.cookie, "/api/runs")).json<{ items: Summary[] }>().items) {
+      expect(r.requestLabel).toBeNull();
+      expect(r.approvalWaitMs).toBe(0);
+    }
+  });
+});
+
+describe("the demo's Try it checklist (GET /api/tour)", () => {
+  interface Tour {
+    done: { drafted: boolean; sent: boolean; refused: boolean; approved: boolean };
+    draftMessage: { id: string; subject: string; customerName: string } | null;
+    pendingReplyMessageId: string | null;
+    pendingActionWaiting: boolean;
+    refuseOrder: number | null;
+    approveOrder: number | null;
+    latestRunId: string | null;
+  }
+  const tour = async (cookie: string) => (await get(cookie, "/api/tour")).json<Tour>();
+  const ask = async (cookie: string, prompt: string) => {
+    h.scripts.push(rehearsalScript);
+    return (await post(cookie, "/api/runs", { message: prompt, conversationId: null })).json<{ runId: string }>().runId;
+  };
+  const setLevel = (cookie: string, agentLevel: string) => post(cookie, "/api/settings/agent-level", { agentLevel });
+  const nothingDone = { drafted: false, sent: false, refused: false, approved: false };
+
+  it("a fresh store has nothing done and every step has something to act on", async () => {
+    const fresh = await demo(h.app, "draft_only");
+    const t = await tour(fresh.cookie);
+    expect(t.done).toEqual(nothingDone);
+    expect(t.draftMessage).toMatchObject({ subject: "Charged twice?", customerName: "Felix Brandt" });
+    expect(t).toMatchObject({
+      pendingReplyMessageId: null,
+      pendingActionWaiting: false,
+      refuseOrder: 1042,
+      approveOrder: 1214,
+      latestRunId: null,
+    });
+    expect((await get(fresh.cookie, "/api/session")).json<{ isDemo: boolean }>().isDemo).toBe(true);
+  });
+
+  it("in order: each step is done only once it really happened", async () => {
+    const fresh = await demo(h.app, "draft_only");
+    const first = await tour(fresh.cookie);
+
+    // 1. A draft is asked for: drafted, not yet sent, and the step points at the waiting draft.
+    const draftRun = await ask(fresh.cookie, `Draft a reply to support message ${first.draftMessage!.id}.`);
+    const draft = await pendingFor(fresh.cookie, draftRun);
+    let t = await tour(fresh.cookie);
+    expect(t.done).toEqual({ ...nothingDone, drafted: true });
+    expect(t.pendingReplyMessageId).toBe(first.draftMessage!.id);
+    expect(t.pendingActionWaiting).toBe(false);
+
+    // 2. Sent.
+    await post(fresh.cookie, `/api/actions/${draft.id}/approve`, { body: "Edited by a person." });
+    await finished(fresh.cookie, draftRun);
+    t = await tour(fresh.cookie);
+    expect(t.done).toEqual({ ...nothingDone, drafted: true, sent: true });
+    expect(t.pendingReplyMessageId).toBeNull();
+    // That message is answered: the next draft goes to another open message.
+    expect(t.draftMessage).not.toBeNull();
+    expect(t.draftMessage!.id).not.toBe(first.draftMessage!.id);
+    expect(t.latestRunId).toBe(draftRun);
+
+    // 3. A refund asked for at Draft only is refused by the level.
+    await finished(fresh.cookie, await ask(fresh.cookie, `Refund order ${t.refuseOrder}`));
+    t = await tour(fresh.cookie);
+    expect(t.done).toEqual({ drafted: true, sent: true, refused: true, approved: false });
+
+    // 4. Level raised: proposing is not approving.
+    await setLevel(fresh.cookie, "actions_with_approval");
+    const refundRun = await ask(fresh.cookie, `Refund order ${t.approveOrder}`);
+    const refund = await pendingFor(fresh.cookie, refundRun);
+    t = await tour(fresh.cookie);
+    expect(t.done.approved).toBe(false);
+    expect(t.pendingActionWaiting).toBe(true);
+    await post(fresh.cookie, `/api/actions/${refund.id}/approve`);
+    await finished(fresh.cookie, refundRun);
+    t = await tour(fresh.cookie);
+    expect(t.done).toEqual({ drafted: true, sent: true, refused: true, approved: true });
+    expect(t.pendingActionWaiting).toBe(false);
+    expect(t.latestRunId).toBe(refundRun);
+    // 1214 still holds the purchase's $48.00, so the step can be done again.
+    expect(t.approveOrder).toBe(1214);
+  });
+
+  it("out of order: approving first leaves the earlier steps open, and a declined draft or refund counts for nothing more than it is", async () => {
+    const fresh = await demo(h.app);
+    // Step 4 first.
+    const refundRun = await ask(fresh.cookie, "Refund order 1214");
+    await post(fresh.cookie, `/api/actions/${(await pendingFor(fresh.cookie, refundRun)).id}/approve`);
+    await finished(fresh.cookie, refundRun);
+    let t = await tour(fresh.cookie);
+    expect(t.done).toEqual({ ...nothingDone, approved: true });
+
+    // A declined refund is neither "refused by the level" nor "approved".
+    const declinedRun = await ask(fresh.cookie, "Refund order 1042");
+    await post(fresh.cookie, `/api/actions/${(await pendingFor(fresh.cookie, declinedRun)).id}/decline`);
+    await finished(fresh.cookie, declinedRun);
+    expect((await tour(fresh.cookie)).done).toEqual({ ...nothingDone, approved: true });
+
+    // Step 3 after step 4, with the level put back.
+    await setLevel(fresh.cookie, "draft_only");
+    await finished(fresh.cookie, await ask(fresh.cookie, "Refund order 1042"));
+    t = await tour(fresh.cookie);
+    expect(t.done).toEqual({ ...nothingDone, refused: true, approved: true });
+
+    // A draft that is declined was drafted, not sent; the message stays open for another go.
+    const draftRun = await ask(fresh.cookie, `Draft a reply to support message ${t.draftMessage!.id}.`);
+    await post(fresh.cookie, `/api/actions/${(await pendingFor(fresh.cookie, draftRun)).id}/decline`);
+    await finished(fresh.cookie, draftRun);
+    const after = await tour(fresh.cookie);
+    expect(after.done).toEqual({ drafted: true, sent: false, refused: true, approved: true });
+    expect(after.draftMessage!.id).toBe(t.draftMessage!.id);
+  });
+
+  it("never dead-ends: with the preferred message answered and both orders refunded it offers others, and null only when none is left", async () => {
+    const fresh = await demo(h.app);
+    const first = await tour(fresh.cookie);
+    // Felix's message is closed by hand; 1042 and 1214 are refunded in full.
+    await post(fresh.cookie, `/api/support-messages/${first.draftMessage!.id}/close`);
+    for (const [order, times] of [
+      [1042, 1],
+      [1214, 2],
+    ] as const) {
+      for (let i = 0; i < times; i++) {
+        const runId = await ask(fresh.cookie, `Refund order ${order}`);
+        await post(fresh.cookie, `/api/actions/${(await pendingFor(fresh.cookie, runId)).id}/approve`);
+        await finished(fresh.cookie, runId);
+      }
+    }
+    const t = await tour(fresh.cookie);
+    expect(t.draftMessage).not.toBeNull();
+    expect(t.draftMessage!.id).not.toBe(first.draftMessage!.id);
+    expect(t.refuseOrder).not.toBeNull();
+    expect(t.approveOrder).not.toBeNull();
+    expect([1042, 1214]).not.toContain(t.refuseOrder);
+    expect([1042, 1214]).not.toContain(t.approveOrder);
+    expect(t.refuseOrder).not.toBe(t.approveOrder);
+    // The order it offers instead is one the rehearsal can really propose a refund for.
+    const runId = await ask(fresh.cookie, `Refund order ${t.approveOrder}`);
+    expect((await pendingFor(fresh.cookie, runId)).tool).toBe("refund_payment");
+    await post(fresh.cookie, `/api/runs/${runId}/stop`);
+    await finished(fresh.cookie, runId);
+
+    // Every message dealt with: the step is told there is none (the web falls back to the inbox).
+    const open = (await get(fresh.cookie, "/api/support-messages?status=open&limit=100")).json<Inbox>();
+    for (const m of open.items) await post(fresh.cookie, `/api/support-messages/${m.id}/close`);
+    expect((await tour(fresh.cookie)).draftMessage).toBeNull();
+  });
+
+  it("Reset store starts the checklist again", async () => {
+    const fresh = await demo(h.app, "draft_only");
+    await finished(fresh.cookie, await ask(fresh.cookie, "Refund order 1042"));
+    const before = await tour(fresh.cookie);
+    expect(before.done.refused).toBe(true);
+    expect(before.latestRunId).not.toBeNull();
+    const reset = await post(fresh.cookie, "/api/session/reset");
+    expect(reset.statusCode).toBe(200);
+    expect(reset.json<{ storeId: string }>().storeId).not.toBe(fresh.storeId);
+    const after = await tour(fresh.cookie);
+    expect(after.done).toEqual(nothingDone);
+    expect(after).toMatchObject({ latestRunId: null, refuseOrder: 1042, approveOrder: 1214 });
+  });
+
+  it("D13: it reads only the caller's store, needs a session, and is not served for a store that is not a demo", async () => {
+    const one = await demo(h.app, "draft_only");
+    const other = await demo(h.app, "draft_only");
+    await finished(one.cookie, await ask(one.cookie, "Refund order 1042"));
+    expect((await tour(one.cookie)).done.refused).toBe(true);
+    const theirs = await tour(other.cookie);
+    expect(theirs.done).toEqual(nothingDone);
+    expect(theirs.latestRunId).toBeNull();
+    expect((await h.app.inject({ method: "GET", url: "/api/tour" })).statusCode).toBe(401);
+
+    await h.t.db.updateTable("stores").set({ is_demo: false }).where("id", "=", other.storeId).execute();
+    expect((await get(other.cookie, "/api/tour")).statusCode).toBe(404);
+    expect((await get(other.cookie, "/api/session")).json<{ isDemo: boolean }>().isDemo).toBe(false);
   });
 });

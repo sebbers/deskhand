@@ -4,8 +4,8 @@
  * (D18).
  */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useState } from "react";
-import { NavLink, Outlet } from "react-router";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { NavLink, Outlet, useNavigate } from "react-router";
 import { AgentPanel, type AgentRequest } from "../agent/AgentPanel";
 import { clearReplyEdits } from "../agent/replyEdits";
 import { CONVERSATION_KEY } from "../agent/useConversation";
@@ -13,11 +13,16 @@ import { api, errorMessage } from "../lib/api";
 import { hoursUntil } from "../lib/format";
 import { SESSION_KEY, useEndSession } from "../lib/session";
 import type { AgentLevel, Session, Settings } from "../lib/types";
+import { useTourLocal } from "../tour/progress";
+import { replyCaret } from "../tour/replyCaret";
+import { tourSteps, type TourStep } from "../tour/steps";
+import { TryIt, TryItButton } from "../tour/TryIt";
 
 /** What pages get from the shell through `useOutletContext`. */
 export interface ShellContext {
   /** Starts an agent run with this request in a new conversation (the Support inbox's "Draft a reply"). */
-  askAgent: (text: string) => void;
+  /** `display`: what the chat shows for the request when `text` carries only an id. */
+  askAgent: (text: string, display?: string) => void;
 }
 
 const LEVELS: { value: AgentLevel; label: string; help: string }[] = [
@@ -42,6 +47,20 @@ const NAV = [
   { to: "/runs", label: "Runs" },
 ];
 
+/**
+ * Focuses the draft's text box once a navigation has rendered it, with the cursor where a sentence
+ * is most naturally added: at the end of the body, before the signature (replyCaret).
+ */
+function focusReplyWhenThere(selector: string, tries = 40) {
+  const el = document.querySelector<HTMLTextAreaElement>(selector);
+  if (el) {
+    el.focus();
+    const at = replyCaret(el.value);
+    el.setSelectionRange?.(at, at);
+    el.scrollIntoView?.({ block: "center" });
+  } else if (tries > 0) setTimeout(() => focusReplyWhenThere(selector, tries - 1), 50);
+}
+
 function useNow(intervalMs: number) {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -55,7 +74,9 @@ export function Shell({ session }: { session: Session }) {
   const qc = useQueryClient();
   const endSession = useEndSession();
   const now = useNow(60_000);
-  const hours = hoursUntil(session.expiresAt, now);
+  // The ticking clock can be up to a minute old. A store made since then (Reset store) would read
+  // "25h" against it, so never measure from before this render's own clock.
+  const hours = hoursUntil(session.expiresAt, Math.max(now, Date.now()));
   const [confirmReset, setConfirmReset] = useState(false);
   // Remount the agent panel when the store changes so the old conversation is dropped.
   const [panelKey, setPanelKey] = useState(0);
@@ -87,14 +108,63 @@ export function Shell({ session }: { session: Session }) {
   });
   const level = setLevel.isPending ? setLevel.variables : settings.data?.agentLevel;
 
+  // The "Try it" checklist, for demo stores only (the flag is the store's own, from the session).
+  const navigate = useNavigate();
+  const tourOn = session.isDemo === true;
+  const tour = useQuery({ queryKey: ["actions", "tour"], queryFn: api.tour, enabled: tourOn });
+  const [tourLocal, setTourLocal] = useTourLocal(session.storeId);
+  const steps = tourOn && tour.data ? tourSteps(tour.data, level, tourLocal.traceOpened) : null;
+  // Focus follows the checklist when the visitor hides or shows it, not when the page first loads.
+  const [tourToggled, setTourToggled] = useState(false);
+  const toggleTour = (hidden: boolean) => {
+    setTourToggled(true);
+    setTourLocal({ hidden });
+  };
+
   const [agentRequest, setAgentRequest] = useState<AgentRequest | null>(null);
-  const askAgent = useCallback((text: string) => {
-    setAgentRequest((r) => ({ id: (r?.id ?? 0) + 1, text }));
+  const askAgent = useCallback((text: string, display?: string) => {
+    setAgentRequest((r) => ({ id: (r?.id ?? 0) + 1, text, display }));
   }, []);
+
+  // Counts store resets. A step that is still waiting (for the level change) when the store is
+  // reset belongs to the old store: it is dropped, not asked of the new one.
+  const resets = useRef(0);
+  const actOnStep = async (step: TourStep) => {
+    const a = step.action;
+    const startedIn = resets.current;
+    // Fold to the next step, so what this one opens is in view and not below the list.
+    setTourLocal({ open: false });
+    if (a.setLevel && a.setLevel !== level) {
+      try {
+        await setLevel.mutateAsync(a.setLevel);
+      } catch {
+        return; // shown under Agent level in the sidebar
+      }
+      if (resets.current !== startedIn) return;
+    }
+    if (a.go) void navigate(a.go);
+    if (a.ask) askAgent(a.ask.text, a.ask.display);
+    if (a.focusReply) focusReplyWhenThere("main .approval-card textarea:not([readonly])");
+    // The checklist is at the top of the page column: show it, and the top of what was opened.
+    else document.querySelector(".main")?.scrollTo?.({ top: 0 });
+    // Narrow screens stack the assistant under the page: when a step only asks it something,
+    // bring it into view, or the visitor would press the button and see nothing happen.
+    if (a.ask && !a.go) {
+      const panel = document.querySelector(".agent-panel");
+      if (panel && panel.getBoundingClientRect().top > window.innerHeight * 0.6)
+        panel.scrollIntoView?.({ block: "start" });
+    }
+  };
 
   const reset = useMutation({
     mutationFn: api.resetStore,
+    onMutate: () => {
+      resets.current += 1; // from here on, a step still in flight is the old store's
+    },
     onSuccess: async () => {
+      // Whatever page was open may be about something the new store does not have (a run, an
+      // order, a message): start again where a new visitor starts.
+      void navigate("/support");
       try {
         sessionStorage.removeItem(CONVERSATION_KEY);
       } catch {
@@ -146,6 +216,9 @@ export function Shell({ session }: { session: Session }) {
             </li>
           ))}
         </ul>
+        {steps && tourLocal.hidden ? (
+          <TryItButton steps={steps} focusOnMount={tourToggled} onShow={() => toggleTour(false)} />
+        ) : null}
         <div className="sidebar-foot">
           <div className="agent-level">
             <label htmlFor="agent-level">Agent level</label>
@@ -202,6 +275,17 @@ export function Shell({ session }: { session: Session }) {
         </div>
       </nav>
       <main id="main" className="main" tabIndex={-1}>
+        {steps && !tourLocal.hidden ? (
+          <TryIt
+            steps={steps}
+            open={tourLocal.open ?? tour.data?.latestRunId == null}
+            onToggle={(open) => setTourLocal({ open })}
+            busy={setLevel.isPending}
+            focusOnMount={tourToggled}
+            onAct={(step) => void actOnStep(step)}
+            onHide={() => toggleTour(true)}
+          />
+        ) : null}
         <Outlet context={{ askAgent } satisfies ShellContext} />
       </main>
       <AgentPanel

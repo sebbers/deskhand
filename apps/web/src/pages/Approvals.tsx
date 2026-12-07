@@ -1,11 +1,12 @@
 /** Pending and recent guarded actions from any source (chat, MCP, evals), decided here too (D4). */
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router";
-import { StatusBadge } from "../components/Badge";
+import { Badge, StatusBadge } from "../components/Badge";
 import { JsonBlock } from "../components/JsonBlock";
 import { PageHeader, Section, useDocumentTitle } from "../components/Page";
 import { Empty, ErrorState, Loading } from "../components/States";
 import { ApprovalCard } from "../agent/ApprovalCard";
+import { CLOSED_BY_RUN, closedReasonOf } from "../agent/closedByRun";
 import { api } from "../lib/api";
 import { formatDateTime, humanize } from "../lib/format";
 
@@ -91,11 +92,19 @@ export function ApprovalsPage() {
                   </th>
                   <td>{a.source === "mcp" ? "MCP" : a.source}</td>
                   <td>
-                    <StatusBadge status={a.status} />
+                    {closedReasonOf(a.decidedBy) ? (
+                      <Badge tone="neutral">{CLOSED_BY_RUN[closedReasonOf(a.decidedBy)!].label}</Badge>
+                    ) : (
+                      <StatusBadge status={a.status} />
+                    )}
                   </td>
                   <td>
                     {formatDateTime(a.decidedAt)}
-                    {a.decidedBy ? <span className="muted block">by {a.decidedBy}</span> : null}
+                    {closedReasonOf(a.decidedBy) ? (
+                      <span className="muted block">nobody decided</span>
+                    ) : a.decidedBy ? (
+                      <span className="muted block">by {a.decidedBy}</span>
+                    ) : null}
                   </td>
                   <td>
                     <details className="inline-details">

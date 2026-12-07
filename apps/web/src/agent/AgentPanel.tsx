@@ -48,6 +48,8 @@ const SUGGESTIONS_LEAD: Record<AgentLevel, string> = {
 export interface AgentRequest {
   id: number;
   text: string;
+  /** What the chat shows for it, when `text` is only an id. Never sent to the model. */
+  display?: string;
 }
 
 /** What staff read when a page request (Draft a reply) did not start a run. */
@@ -84,16 +86,42 @@ export function AgentPanel({
     if (!request || request.id === handled.current || convo.restoring) return;
     handled.current = request.id;
     setRefused(null);
-    void startFreshRef.current(request.text).then((r) => setRefused(r.started ? null : refusedText(r)));
+    void startFreshRef
+      .current(request.text, request.display)
+      .then((r) => setRefused(r.started ? null : refusedText(r)));
   }, [request, convo.restoring]);
   const scrollRef = useRef<HTMLDivElement>(null);
   const stickRef = useRef(true);
   const running = state.activeRunId !== null;
 
-  // Keep the transcript pinned to the bottom while new content arrives, unless the reader scrolled up.
+  // Keep the transcript pinned to the bottom while new content arrives, unless the reader scrolled
+  // up. Not while an approval card is waiting: the reader is about to click in it (or is editing a
+  // reply), and nothing may move under the pointer. A card is brought into view once, when it
+  // arrives, and after that only the reader scrolls until it is decided.
+  const shownApprovals = useRef(new Set<string>());
+  const wasWaiting = useRef(false);
   useLayoutEffect(() => {
     const el = scrollRef.current;
-    if (el && stickRef.current) el.scrollTop = el.scrollHeight;
+    if (!el) return;
+    const waiting = state.entries.filter((e) => e.kind === "approval" && e.decision === "pending");
+    if (waiting.length === 0) {
+      // Decided: follow the rest of the run again.
+      if (wasWaiting.current) stickRef.current = true;
+      wasWaiting.current = false;
+      if (stickRef.current) el.scrollTop = el.scrollHeight;
+      return;
+    }
+    wasWaiting.current = true;
+    const fresh = waiting.filter((e) => !shownApprovals.current.has(e.key));
+    if (fresh.length === 0) return;
+    for (const e of fresh) shownApprovals.current.add(e.key);
+    // Its top, so the header and summary are read first; a tall card is not scrolled to its end.
+    const cards = el.querySelectorAll<HTMLElement>(".approval-card:not(.approval-card-decided)");
+    const card = cards[cards.length - 1];
+    if (!card) return;
+    const top = card.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop;
+    el.scrollTop = Math.max(0, Math.min(top - 8, el.scrollHeight));
+    stickRef.current = false;
   }, [state.entries]);
 
   const onScroll = () => {
@@ -233,7 +261,7 @@ function Entry({
       return (
         <div className="bubble bubble-user">
           <span className="sr-only">You: </span>
-          {entry.text}
+          {entry.display ?? entry.text}
         </div>
       );
     case "assistant":
@@ -255,6 +283,7 @@ function Entry({
           details={entry.preview.details}
           decision={entry.decision}
           ok={entry.ok}
+          reason={entry.reason}
           result={entry.result}
           error={entry.error ?? null}
           autoFocus={focusApproval}

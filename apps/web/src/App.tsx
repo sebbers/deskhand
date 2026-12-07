@@ -35,7 +35,8 @@ export function App() {
   return (
     <Routes>
       <Route element={<Shell session={session.data} />}>
-        <Route index element={<Navigate to="/orders" replace />} />
+        {/* Support is where the product is: a visitor sees messages to answer, not a table of orders. */}
+        <Route index element={<Navigate to="/support" replace />} />
         <Route path="orders" element={<OrdersPage />} />
         <Route path="orders/:number" element={<OrderDetailPage />} />
         <Route path="customers" element={<CustomersPage />} />

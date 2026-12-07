@@ -90,6 +90,15 @@ export function formatDateTime(iso: string | null | undefined): string {
   return Number.isNaN(d.getTime()) ? iso : dateTimeFormat.format(d);
 }
 
+/**
+ * A run's elapsed time split into the agent's working time and the time it waited for a person to
+ * approve or decline. `elapsedMs` is start to finish; the wait is never more than that.
+ */
+export function workAndWait(elapsedMs: number, approvalWaitMs: number | null | undefined) {
+  const waitMs = Math.min(Math.max(0, approvalWaitMs ?? 0), Math.max(0, elapsedMs));
+  return { workMs: Math.max(0, elapsedMs - waitMs), waitMs };
+}
+
 /** Whole hours left until `iso`, never negative: "demo, expires in 23h". */
 export function hoursUntil(iso: string, now: number): number {
   const t = Date.parse(iso);

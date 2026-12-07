@@ -9,7 +9,7 @@ import { notFound } from "../errors.js";
 import { formatCents, isPositiveCents } from "../money.js";
 import { invalid, requireText, requireUuid, type ServicePreview, type StoreCtx, type WriteCtx } from "./context.js";
 import { withIdempotency } from "./idempotency.js";
-import { duplicatePaymentIds, orderAge, REFUND_WINDOW_DAYS } from "./policy.js";
+import { duplicateChargeState, orderAge, REFUND_WINDOW_DAYS } from "./policy.js";
 
 export interface RefundInput {
   paymentId: string;
@@ -31,6 +31,7 @@ async function loadPayment(db: Database, storeId: string, paymentId: string, loc
       "orders.id as order_id",
       "orders.number as order_number",
       "orders.currency",
+      "orders.total_cents as order_total_cents",
       "orders.created_at as order_created_at",
       "customers.name as customer_name",
       "customers.email as customer_email",
@@ -65,13 +66,20 @@ export async function previewRefund(ctx: StoreCtx, input: RefundInput): Promise<
   const { db, storeId, now } = ctx;
   const p = await loadPayment(db, storeId, input.paymentId, false);
   validate(input, p.remaining, p.currency);
-  const [siblings, licenses] = await Promise.all([
+  const [siblings, orderRefunds, licenses] = await Promise.all([
     db
       .selectFrom("payments")
-      .select(["id", "captured_at"])
+      .select(["id", "captured_at", "amount_cents"])
       .where("store_id", "=", storeId)
       .where("order_id", "=", p.order_id)
       .execute(),
+    db
+      .selectFrom("refunds")
+      .innerJoin("payments", "payments.id", "refunds.payment_id")
+      .select(sql<number>`coalesce(sum(refunds.amount_cents), 0)::bigint`.as("refunded"))
+      .where("refunds.store_id", "=", storeId)
+      .where("payments.order_id", "=", p.order_id)
+      .executeTakeFirstOrThrow(),
     db
       .selectFrom("licenses")
       .innerJoin("order_items", "order_items.id", "licenses.order_item_id")
@@ -82,20 +90,47 @@ export async function previewRefund(ctx: StoreCtx, input: RefundInput): Promise<
       .execute(),
   ]);
   const age = orderAge(p.order_created_at, now);
-  const isDuplicate = duplicatePaymentIds(siblings).includes(p.id);
+  // A duplicate charge is a fact about the order: it was paid for twice. Refunding either of the
+  // two charges fixes it, and the customer has still paid for what they bought. So the question is
+  // not which payment this is but whether the refund only returns what was paid over the order's
+  // total. After the duplicate has been refunded, a further refund is of the purchase itself.
+  const {
+    chargedTwice,
+    paidCents: paid,
+    overpaidCents: overpaid,
+  } = duplicateChargeState(siblings, p.order_total_cents, orderRefunds.refunded);
+  const isDuplicate = chargedTwice && input.amountCents <= overpaid;
+  const money = (cents: number) => formatCents(cents, p.currency);
   const policyNotes: string[] = [];
-  if (isDuplicate) policyNotes.push("This payment is a duplicate charge; duplicates are refunded in full.");
-  else if (!age.withinRefundWindow) {
+  if (isDuplicate) {
     policyNotes.push(
-      `Order is ${age.daysSinceOrder} days old, outside the ${REFUND_WINDOW_DAYS}-day refund window: exception only.`,
+      `This order was charged twice (${money(paid)} paid for a ${money(p.order_total_cents)} order); a duplicate charge is refunded in full.`,
     );
+    if (licenses.length) {
+      policyNotes.push(
+        `The customer has still paid for the order and keeps the license (${licenses.map((l) => l.key).join(", ")}).`,
+      );
+    }
+  } else {
+    if (chargedTwice) {
+      policyNotes.push(
+        overpaid > 0
+          ? `This order was charged twice, but ${money(input.amountCents)} is more than the ${money(overpaid)} paid over its total: part of this refund is of the purchase itself.`
+          : "The duplicate charge on this order has already been refunded: this refund is of the purchase itself.",
+      );
+    }
+    if (!age.withinRefundWindow) {
+      policyNotes.push(
+        `Order is ${age.daysSinceOrder} days old, outside the ${REFUND_WINDOW_DAYS}-day refund window: exception only.`,
+      );
+    }
+    if (licenses.length) {
+      policyNotes.push(
+        `Order has active desktop license(s) ${licenses.map((l) => l.key).join(", ")}: policy is to revoke unless staff said to keep.`,
+      );
+    }
   }
-  if (licenses.length) {
-    policyNotes.push(
-      `Order has active desktop license(s) ${licenses.map((l) => l.key).join(", ")}: policy is to revoke unless staff said to keep.`,
-    );
-  }
-  const amount = formatCents(input.amountCents, p.currency);
+  const amount = money(input.amountCents);
   return {
     summary: `Refund ${amount} to ${p.customer_name} on order ${p.order_number} (${p.method})`,
     details: {
@@ -108,6 +143,10 @@ export async function previewRefund(ctx: StoreCtx, input: RefundInput): Promise<
       paymentAmountCents: p.amount_cents,
       alreadyRefundedCents: p.refunded,
       remainingAfterCents: p.remaining - input.amountCents,
+      // The order as a whole, so a card for one of two charges doesn't read as "nothing left".
+      orderTotalCents: p.order_total_cents,
+      orderPaidCents: paid,
+      orderPaidAfterCents: paid - input.amountCents,
       fullRefundOfPayment: input.amountCents === p.remaining && p.refunded === 0,
       daysSinceOrder: age.daysSinceOrder,
       withinRefundWindow: age.withinRefundWindow,

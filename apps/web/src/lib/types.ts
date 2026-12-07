@@ -2,9 +2,9 @@
  * Response shapes from docs/API.md. Run events come from @deskhand/agent as type-only imports so
  * no server code reaches the browser bundle. Money is integer cents (D1); costs are micro-dollars.
  */
-import type { ActionPreview, RunEvent, StoredRunEvent, ToolKind, Usage } from "@deskhand/agent";
+import type { ActionPreview, ApprovalClosedReason, RunEvent, StoredRunEvent, ToolKind, Usage } from "@deskhand/agent";
 
-export type { ActionPreview, RunEvent, StoredRunEvent, ToolKind, Usage };
+export type { ActionPreview, ApprovalClosedReason, RunEvent, StoredRunEvent, ToolKind, Usage };
 
 export type RunStatus = "running" | "awaiting_approval" | "finished" | "failed" | "stopped";
 export type ActionStatus = "pending" | "approved" | "declined" | "executed" | "failed" | "expired";
@@ -16,6 +16,23 @@ export interface Session {
   today: string;
   provider: { name: string; model: string };
   limits: { runsPerHour: number; dailySpendCapMicros: number };
+  /** Demo stores get the "Try it" checklist. */
+  isDemo?: boolean;
+}
+
+/** GET /api/tour: what this visitor has done, and what each checklist step should open next. */
+export interface TourState {
+  done: { drafted: boolean; sent: boolean; refused: boolean; approved: boolean };
+  /** An open message to draft a reply to, or null when none is open. */
+  draftMessage: { id: string; subject: string; customerName: string } | null;
+  /** The message whose reply draft is waiting for approval, if one is. */
+  pendingReplyMessageId: string | null;
+  /** A refund, cancellation or other change is waiting for approval. */
+  pendingActionWaiting: boolean;
+  /** Orders that still have money to refund, for the two refund steps; null when none is left. */
+  refuseOrder: number | null;
+  approveOrder: number | null;
+  latestRunId: string | null;
 }
 
 export interface DemoCreated {
@@ -45,7 +62,7 @@ export interface OrderListItem {
   totalCents: number;
   refundedCents: number;
   createdAt: string;
-  flags: { duplicateCharge: boolean; withinRefundWindow: boolean };
+  flags: { duplicateCharge: boolean; duplicateChargeRefunded?: boolean; withinRefundWindow: boolean };
 }
 
 export interface LicenseSummary {
@@ -100,6 +117,7 @@ export interface OrderDetail {
   refundedTotalCents: number;
   refundableTotalCents: number;
   duplicateCharge: boolean;
+  duplicateChargeRefunded?: boolean;
   refunds: { id: string; paymentId: string; amountCents: number; reason: string | null; createdAt: string }[];
   licenses: LicenseSummary[];
   subscriptions: SubscriptionSummary[];
@@ -167,6 +185,10 @@ export interface RunSummary {
   startedAt: string;
   finishedAt: string | null;
   error: string | null;
+  /** Time the run waited for a person's approval; elapsed time minus this is the agent's own. */
+  approvalWaitMs?: number;
+  /** A readable title when the request is only an id ("Draft a reply to Ada Park: “…”"). Staff pages only. */
+  requestLabel?: string | null;
   /** "run summary + first user message": the field name isn't fixed in API.md; see firstMessageOf(). */
   firstMessage?: string;
   message?: string;

@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { formatCents, formatDuration, formatMicros, hoursUntil, labelFor, maybeCents } from "../src/lib/format";
+import {
+  formatCents,
+  formatDuration,
+  formatMicros,
+  hoursUntil,
+  labelFor,
+  maybeCents,
+  workAndWait,
+} from "../src/lib/format";
 
 describe("formatCents (D1: integer cents, divided only for display)", () => {
   it("formats cents as dollars", () => {
@@ -22,6 +30,16 @@ describe("formatCents (D1: integer cents, divided only for display)", () => {
     expect(maybeCents(24.5)).toBe("—");
     expect(maybeCents(undefined)).toBe("—");
     expect(maybeCents(4800)).toBe("$48.00");
+  });
+});
+
+describe("workAndWait", () => {
+  it("splits elapsed time into the agent's working time and the approver's", () => {
+    expect(workAndWait(49_500, 48_300)).toEqual({ workMs: 1200, waitMs: 48_300 });
+    expect(workAndWait(900, 0)).toEqual({ workMs: 900, waitMs: 0 });
+    expect(workAndWait(900, undefined)).toEqual({ workMs: 900, waitMs: 0 });
+    // Clocks differ (server wait, stored timestamps): the wait is never more than the elapsed time.
+    expect(workAndWait(1000, 1200)).toEqual({ workMs: 0, waitMs: 1000 });
   });
 });
 

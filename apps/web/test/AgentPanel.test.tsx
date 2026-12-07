@@ -88,7 +88,8 @@ describe("AgentPanel", () => {
     });
     expect(sessionStorage.getItem(CONVERSATION_KEY)).toBe("c1");
 
-    es.emit({ type: "run_started", runId: "r1", provider: "fake", model: "fake-1", request: "x" }, 1);
+    const at = "2026-12-01T10:00:00.000Z";
+    es.emit({ type: "run_started", runId: "r1", provider: "fake", model: "fake-1", request: "x", at }, 1);
     es.emit({ type: "text_delta", text: "Looking at " });
     es.emit({ type: "text_delta", text: "order 1214" });
     expect(screen.getByText("Looking at order 1214")).toBeInTheDocument();
@@ -110,12 +111,33 @@ describe("AgentPanel", () => {
 
     await userEvent.click(screen.getByRole("button", { name: "Approve" }));
     expect(fetchMock.mock.calls.some(([u]) => u === "/api/actions/a1/approve")).toBe(true);
-    expect(screen.getByRole("button", { name: "Approve" })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
 
     es.emit({ type: "approval_resolved", actionId: "a1", decision: "approved", ok: true }, 5);
-    es.emit({ type: "tool_finished", callId: "c1", name: "refund_payment", ok: true, durationMs: 1200 }, 6);
-    es.emit({ type: "run_finished", status: "finished", turns: 2, usage, costMicros: 2500 }, 7);
+    es.emit(
+      { type: "tool_finished", callId: "c1", name: "refund_payment", ok: true, durationMs: 120, waitMs: 48_300 },
+      6,
+    );
+    es.emit(
+      {
+        type: "run_finished",
+        status: "finished",
+        turns: 2,
+        usage,
+        costMicros: 2500,
+        approvalWaitMs: 48_300,
+        at: "2026-12-01T10:00:49.500Z",
+      },
+      7,
+    );
     expect(es.readyState).toBe(FakeEventSource.CLOSED);
+    // The approver's time is shown apart from the tool's and from the agent's.
+    const toolRow = screen.getByText("refund_payment").closest("summary")!;
+    expect(toolRow).toHaveTextContent("120 ms + 48.3 s waiting for approval");
+    const footer = document.querySelector(".run-meta")!;
+    expect(footer).toHaveTextContent("1.2 s working");
+    expect(footer).toHaveTextContent("48.3 s waiting for you");
+    expect(footer).not.toHaveTextContent(/4[89](\.\d)? s working/);
     expect(screen.getByText("15 tokens")).toBeInTheDocument();
     expect(screen.getByText("$0.0025")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Send" })).toBeInTheDocument();
@@ -173,6 +195,42 @@ describe("AgentPanel", () => {
     expect(screen.getByText("Declined. Nothing was done.")).toBeInTheDocument();
   });
 
+  it("does not move the transcript while an approval card is waiting, and follows again once it is decided", async () => {
+    // jsdom has no layout: give the scroller a height so "pinned to the bottom" is observable.
+    const height = vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(5000);
+    try {
+      mockApi({ "POST /api/runs": () => ({ runId: "r1", conversationId: "c1" }) });
+      renderPanel();
+      await userEvent.type(screen.getByRole("textbox", { name: "Message" }), "Refund 1214{Enter}");
+      await waitFor(() => expect(FakeEventSource.instances).toHaveLength(1));
+      const es = FakeEventSource.instances[0]!;
+      const scroller = document.querySelector<HTMLElement>(".agent-scroll")!;
+
+      es.emit({ type: "run_started", runId: "r1", provider: "fake", model: "fake-1", request: "Refund 1214" }, 1);
+      scroller.scrollTop = 0;
+      es.emit({ type: "assistant_text", turn: 1, text: "Looking." }, 2);
+      expect(scroller.scrollTop).toBe(5000); // following the run
+
+      es.emit({ type: "tool_started", callId: "c1", name: "refund_payment", kind: "guarded", input: {} }, 3);
+      es.emit(
+        { type: "approval_requested", actionId: "a1", callId: "c1", tool: "refund_payment", input: {}, preview },
+        4,
+      );
+      // The reader places the card where they want it...
+      scroller.scrollTop = 1234;
+      // ...and nothing that arrives while it waits moves it.
+      es.emit({ type: "assistant_text", turn: 1, text: "Still here." }, 5);
+      es.emit({ type: "tool_started", callId: "c2", name: "get_order", kind: "read", input: {} }, 6);
+      expect(scroller.scrollTop).toBe(1234);
+
+      es.emit({ type: "approval_resolved", actionId: "a1", decision: "approved", ok: true }, 7);
+      es.emit({ type: "assistant_text", turn: 2, text: "Done." }, 8);
+      expect(scroller.scrollTop).toBe(5000); // decided: following again
+    } finally {
+      height.mockRestore();
+    }
+  });
+
   it("explains a 429 spend cap in the panel", async () => {
     vi.stubGlobal(
       "fetch",
@@ -208,7 +266,11 @@ describe("AgentPanel", () => {
     });
     const { ask } = renderPanel();
     await waitFor(() => expect(screen.queryByText(/Restoring/)).toBeNull());
-    ask({ id: 1, text: "Draft a reply to support message m-1." });
+    ask({
+      id: 1,
+      text: "Draft a reply to support message m-1.",
+      display: "Draft a reply to Ada Park: \u201cRefund\u201d",
+    });
     await waitFor(() => expect(FakeEventSource.instances).toHaveLength(1));
     const start = fetchMock.mock.calls.find(([u, init]) => u === "/api/runs" && init?.method === "POST")!;
     // Not the restored conversation: each draft starts its own.
@@ -216,7 +278,9 @@ describe("AgentPanel", () => {
       message: "Draft a reply to support message m-1.",
       conversationId: null,
     });
-    expect(screen.getByText("Draft a reply to support message m-1.")).toBeInTheDocument();
+    // The bubble shows the readable title; the id-only request is what was sent (above).
+    expect(screen.getByText("Draft a reply to Ada Park: \u201cRefund\u201d")).toBeInTheDocument();
+    expect(screen.queryByText("Draft a reply to support message m-1.")).toBeNull();
     expect(sessionStorage.getItem(CONVERSATION_KEY)).toBe("c9");
 
     // A reply draft arrives as an approval card with the editable text.

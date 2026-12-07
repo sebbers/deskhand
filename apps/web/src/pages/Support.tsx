@@ -6,7 +6,7 @@
  * Tests: test/Support.test.tsx.
  */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useOutletContext, useParams, useSearchParams } from "react-router";
 import { ApprovalCard } from "../agent/ApprovalCard";
 import { Badge, StatusBadge } from "../components/Badge";
@@ -32,6 +32,10 @@ const isStatus = (v: string | null): v is SupportStatus => v === "open" || v ===
  * customer-written, and the staff member's message is the one channel the agent trusts (D6).
  */
 export const draftRequest = (messageId: string) => `Draft a reply to support message ${messageId}.`;
+
+/** What staff see for that request in the chat. Same wording as the API's requestLabel (Runs, trace). */
+export const draftRequestLabel = (customerName: string, subject: string) =>
+  `Draft a reply to ${customerName}: \u201c${subject}\u201d`;
 
 export function SupportPage() {
   useDocumentTitle("Support");
@@ -94,7 +98,7 @@ export function SupportPage() {
                   <Link to={`/customers/${encodeURIComponent(m.customer.id)}`}>{m.customer.name}</Link>
                   <span className="muted block">{m.customer.email}</span>
                 </td>
-                <td>{formatDateTime(m.receivedAt)}</td>
+                <td className="wrap-date">{formatDateTime(m.receivedAt)}</td>
                 <td>
                   <StatusBadge status={m.status} />
                   {m.status === "answered" && m.answeredAt ? (
@@ -127,6 +131,15 @@ function SupportMessage({ id }: { id: string }) {
   const [confirmClose, setConfirmClose] = useState(false);
   const [asked, setAsked] = useState(false);
   const message = useQuery({ queryKey: ["support", "message", id], queryFn: () => api.supportMessage(id) });
+  // "Asked the assistant for a draft" is true until that draft has come and gone (declined,
+  // stopped or expired): after that the note would point at a draft that no longer exists.
+  const hasDraft = (message.data?.pendingReplies.length ?? 0) > 0;
+  const sawDraft = useRef(false);
+  useEffect(() => {
+    if (!asked) sawDraft.current = false;
+    else if (hasDraft) sawDraft.current = true;
+    else if (sawDraft.current) setAsked(false);
+  }, [asked, hasDraft]);
   useDocumentTitle(message.data ? `Support: ${message.data.subject}` : "Support message");
 
   const refresh = () => {
@@ -169,7 +182,7 @@ function SupportMessage({ id }: { id: string }) {
               disabled={waiting || !shell}
               title={waiting ? "A draft is already waiting for your approval" : undefined}
               onClick={() => {
-                shell?.askAgent(draftRequest(m.id));
+                shell?.askAgent(draftRequest(m.id), draftRequestLabel(m.customer.name, m.subject));
                 setAsked(true);
               }}
             >

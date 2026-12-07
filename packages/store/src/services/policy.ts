@@ -36,6 +36,31 @@ export function duplicatePaymentIds(payments: { id: string; captured_at: Date }[
 }
 
 /**
+ * Where an order stands on a duplicate charge, from its payments. One rule for the refund
+ * preview, the order page and the orders list, so they cannot disagree:
+ *   chargedTwice  = some payment was captured within 10 minutes of another (duplicatePaymentIds)
+ *   overpaidCents = what the store still holds above the order's total (paid - refunded - total)
+ *   state         = "none" (never charged twice), "outstanding" (charged twice and still holding
+ *                   more than the total) or "refunded" (charged twice, the extra has gone back)
+ * Test: packages/store/test/refunds.test.ts ("duplicate charge state").
+ */
+export function duplicateChargeState(
+  payments: { id: string; captured_at: Date; amount_cents: number }[],
+  totalCents: number,
+  refundedCents: number,
+): { chargedTwice: boolean; paidCents: number; overpaidCents: number; state: "none" | "outstanding" | "refunded" } {
+  const chargedTwice = duplicatePaymentIds(payments).length > 0;
+  const paidCents = payments.reduce((sum, p) => sum + p.amount_cents, 0) - refundedCents;
+  const overpaidCents = Math.max(0, paidCents - totalCents);
+  return {
+    chargedTwice,
+    paidCents,
+    overpaidCents,
+    state: !chargedTwice ? "none" : overpaidCents > 0 ? "outstanding" : "refunded",
+  };
+}
+
+/**
  * Prorated refund for cancelling a subscription now, in integer cents, rounded down.
  *   totalDays     = period_end - period_start (calendar days; seeded periods are 365 days)
  *   daysRemaining = period_end - today (UTC date of `now`), clamped to [0, totalDays];

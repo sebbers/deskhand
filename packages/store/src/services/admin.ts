@@ -8,7 +8,7 @@
 import { sql } from "kysely";
 import { StoreError } from "../errors.js";
 import { isUuid, requireUuid, type StoreCtx } from "./context.js";
-import { duplicatePaymentIds, orderAge } from "./policy.js";
+import { duplicateChargeState, orderAge } from "./policy.js";
 
 export interface Page<T> {
   items: T[];
@@ -169,7 +169,7 @@ export async function listOrdersPage(
   const payments = page.length
     ? await db
         .selectFrom("payments")
-        .select(["id", "order_id", "captured_at"])
+        .select(["id", "order_id", "captured_at", "amount_cents"])
         .where("store_id", "=", storeId)
         .where(
           "order_id",
@@ -178,7 +178,7 @@ export async function listOrdersPage(
         )
         .execute()
     : [];
-  const byOrder = new Map<string, { id: string; captured_at: Date }[]>();
+  const byOrder = new Map<string, { id: string; captured_at: Date; amount_cents: number }[]>();
   for (const p of payments) {
     const list = byOrder.get(p.order_id) ?? [];
     list.push(p);
@@ -186,19 +186,23 @@ export async function listOrdersPage(
   }
   const last = page[page.length - 1];
   return {
-    items: page.map((r) => ({
-      id: r.id,
-      number: r.number,
-      customer: { id: r.customer_id, name: r.customer_name },
-      totalCents: r.total_cents,
-      refundedCents: r.refunded_cents,
-      createdAt: iso(r.created_at),
-      flags: {
-        // Same rule as getOrder (policy.ts), so the list and the detail page agree.
-        duplicateCharge: duplicatePaymentIds(byOrder.get(r.id) ?? []).length > 0,
-        withinRefundWindow: orderAge(r.created_at, now).withinRefundWindow,
-      },
-    })),
+    items: page.map((r) => {
+      // Same rule as getOrder and previewRefund (policy.ts), so the list, the page and the card agree.
+      const duplicate = duplicateChargeState(byOrder.get(r.id) ?? [], r.total_cents, r.refunded_cents).state;
+      return {
+        id: r.id,
+        number: r.number,
+        customer: { id: r.customer_id, name: r.customer_name },
+        totalCents: r.total_cents,
+        refundedCents: r.refunded_cents,
+        createdAt: iso(r.created_at),
+        flags: {
+          duplicateCharge: duplicate !== "none",
+          duplicateChargeRefunded: duplicate === "refunded",
+          withinRefundWindow: orderAge(r.created_at, now).withinRefundWindow,
+        },
+      };
+    }),
     nextCursor: rows.length > n && last ? encodeCursor([last.created_at.toISOString(), last.id]) : null,
   };
 }
@@ -259,4 +263,42 @@ export async function listSubscriptionsPage(
     })),
     nextCursor: rows.length > n && last ? encodeCursor([last.current_period_end, last.id]) : null,
   };
+}
+
+/**
+ * Of these order numbers, the ones that still have money that could be refunded (paid minus
+ * refunded is above zero), in the order given; then up to `extra` other such orders, newest
+ * first. The demo checklist uses it to pick an order its refund steps can still act on.
+ */
+export async function refundableOrderNumbers(
+  ctx: StoreCtx,
+  preferred: readonly number[],
+  extra = 2,
+): Promise<number[]> {
+  const { db, storeId } = ctx;
+  const hasMoneyLeft = sql<boolean>`
+    (select coalesce(sum(p.amount_cents), 0) from payments p where p.order_id = orders.id and p.store_id = ${storeId})
+    > (select coalesce(sum(r.amount_cents), 0) from refunds r join payments p on p.id = r.payment_id
+       where p.order_id = orders.id and r.store_id = ${storeId})`;
+  const numbers = (q: { where: "preferred" | "any" }) => {
+    let query = db
+      .selectFrom("orders")
+      .select("orders.number")
+      .where("orders.store_id", "=", storeId)
+      .where(hasMoneyLeft);
+    if (q.where === "preferred") query = query.where("orders.number", "in", [...preferred]);
+    return query
+      .orderBy("orders.created_at", "desc")
+      .orderBy("orders.number", "desc")
+      .limit(preferred.length + extra)
+      .execute();
+  };
+  const [wanted, newest] = await Promise.all([
+    preferred.length ? numbers({ where: "preferred" }) : [],
+    numbers({ where: "any" }),
+  ]);
+  const open = new Set(wanted.map((r) => r.number));
+  const first = preferred.filter((n) => open.has(n));
+  const rest = newest.map((r) => r.number).filter((n) => !preferred.includes(n));
+  return [...first, ...rest.slice(0, extra)];
 }

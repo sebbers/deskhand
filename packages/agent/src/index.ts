@@ -17,6 +17,8 @@ export {
   spendSince,
   appendEvent,
   listRunEvents,
+  runApprovalWaits,
+  agentActivity,
   traceSink,
   redactSecrets,
   listRuns,

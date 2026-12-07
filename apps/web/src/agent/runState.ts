@@ -10,14 +10,16 @@
  * - Tool steps are keyed by callId and approvals by actionId, so a late tool_finished or
  *   approval_resolved updates the right entry.
  */
-import type { ActionPreview, RunEvent, ToolKind, Usage } from "../lib/types";
+import type { ActionPreview, ApprovalClosedReason, RunEvent, ToolKind, Usage } from "../lib/types";
+import { closedReasonForRun } from "./closedByRun";
 
 export type IncomingEvent = RunEvent & { seq?: number; at?: string };
 
 export type ApprovalDecision = "pending" | "approved" | "declined" | "expired";
 
 export type ChatEntry =
-  | { kind: "user"; key: string; runId: string | null; text: string }
+  /** `display`: what the bubble shows when the request itself is only an id (Draft a reply). */
+  | { kind: "user"; key: string; runId: string | null; text: string; display?: string }
   | { kind: "assistant"; key: string; runId: string; text: string; streaming: boolean; turn: number | null }
   | {
       kind: "tool";
@@ -30,7 +32,9 @@ export type ChatEntry =
       status: "running" | "ok" | "error";
       result?: unknown;
       error?: { code: string; message: string };
+      /** The tool's own time. A guarded tool's wait for a person is in waitMs, not here. */
       durationMs: number | null;
+      waitMs?: number;
     }
   | {
       kind: "approval";
@@ -44,6 +48,8 @@ export type ChatEntry =
       decision: ApprovalDecision;
       /** null until known. For an approval: did the action execute? */
       ok: boolean | null;
+      /** Set when the run ended before anyone decided (closedByRun.ts). */
+      reason?: ApprovalClosedReason;
       result?: unknown;
       error?: { code: string; message: string };
     }
@@ -57,7 +63,10 @@ export type ChatEntry =
       usage: Usage;
       costMicros: number;
       model: string | null;
+      /** Start to finish, including any wait for approval. */
       elapsedMs: number | null;
+      /** How much of elapsedMs was a person deciding. */
+      approvalWaitMs: number;
     }
   | { kind: "notice"; key: string; runId: string | null; tone: "error" | "info"; text: string };
 
@@ -85,7 +94,9 @@ export type ChatAction =
   | { type: "reset"; conversationId?: string | null }
   /** A run is being started before anything is shown for it (a fresh conversation, see startFresh). */
   | { type: "starting"; value: boolean }
-  | { type: "user_message"; localKey: string; text: string }
+  | { type: "user_message"; localKey: string; text: string; display?: string }
+  /** A readable title for a run's request, from the server (a restored Draft-a-reply run). */
+  | { type: "request_label"; runId: string; label: string }
   | { type: "run_created"; localKey: string; runId: string; conversationId: string }
   | { type: "run_not_started"; localKey: string; message: string }
   | { type: "event"; runId: string; event: IncomingEvent; receivedAt: number }
@@ -162,7 +173,24 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
       return {
         ...state,
         starting: true,
-        entries: [...state.entries, { kind: "user", key: `u:${action.localKey}`, runId: null, text: action.text }],
+        entries: [
+          ...state.entries,
+          {
+            kind: "user",
+            key: `u:${action.localKey}`,
+            runId: null,
+            text: action.text,
+            ...(action.display ? { display: action.display } : {}),
+          },
+        ],
+      };
+
+    case "request_label":
+      return {
+        ...state,
+        entries: state.entries.map((e) =>
+          e.kind === "user" && e.runId === action.runId ? { ...e, display: action.label } : e,
+        ),
       };
 
     case "run_created": {
@@ -354,6 +382,7 @@ function applyEvent(state: ChatState, runId: string, ev: IncomingEvent, received
         result: ev.result,
         error: ev.error,
         durationMs: ev.durationMs,
+        ...(ev.waitMs ? { waitMs: ev.waitMs } : {}),
       };
       return { ...s, entries: i >= 0 ? replaceAt(entries, i, updated) : [...entries, updated] };
     }
@@ -389,12 +418,22 @@ function applyEvent(state: ChatState, runId: string, ev: IncomingEvent, received
       const e = entries[i] as Extract<ChatEntry, { kind: "approval" }>;
       return {
         ...s,
-        entries: replaceAt(entries, i, { ...e, decision: ev.decision, ok: ev.ok, result: ev.result, error: ev.error }),
+        entries: replaceAt(entries, i, {
+          ...e,
+          decision: ev.decision,
+          ok: ev.ok,
+          reason: ev.reason,
+          result: ev.result,
+          error: ev.error,
+        }),
       };
     }
 
     case "run_finished": {
       const r = s.runs[runId]!;
+      // A run ends once. A second run_finished (two processes closing the same run across a
+      // restart) adds no second footer.
+      if (t.finished) return s;
       s.runs[runId] = { ...r, finished: true };
       const notice = stopNotice(ev.status, ev.reason);
       const n = s.counter + 1;
@@ -404,7 +443,14 @@ function applyEvent(state: ChatState, runId: string, ev: IncomingEvent, received
         activeRunId: s.activeRunId === runId ? null : s.activeRunId,
         announcement: { id: n, text: notice ?? "The assistant finished." },
         entries: [
-          ...closeStreaming(entries, runId),
+          // An approval nobody answered cannot be answered after its run has ended.
+          ...closeStreaming(entries, runId).map((e) =>
+            e.kind === "approval" && e.runId === runId && e.decision === "pending"
+              ? closedReasonForRun(ev.status)
+                ? { ...e, decision: "declined" as const, ok: null, reason: closedReasonForRun(ev.status)! }
+                : { ...e, decision: "expired" as const, ok: null }
+              : e,
+          ),
           {
             kind: "finish",
             key: `f:${runId}`,
@@ -416,6 +462,7 @@ function applyEvent(state: ChatState, runId: string, ev: IncomingEvent, received
             costMicros: ev.costMicros,
             model: r.model,
             elapsedMs: r.startedAt !== null ? Math.max(0, when - r.startedAt) : null,
+            approvalWaitMs: ev.approvalWaitMs ?? 0,
           },
         ],
       };

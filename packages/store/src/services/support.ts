@@ -15,7 +15,15 @@
 import type { Database } from "../database.js";
 import { notFound } from "../errors.js";
 import type { AgentLevel, SupportMessageStatus } from "../types.js";
-import { invalid, requireText, requireUuid, type ServicePreview, type StoreCtx, type WriteCtx } from "./context.js";
+import {
+  invalid,
+  isUuid,
+  requireText,
+  requireUuid,
+  type ServicePreview,
+  type StoreCtx,
+  type WriteCtx,
+} from "./context.js";
 import { withIdempotency } from "./idempotency.js";
 
 export const REPLY_MAX_CHARS = 5000;
@@ -110,6 +118,27 @@ export async function getSupportMessage(ctx: StoreCtx, messageId: string) {
       pendingActionId: r.pending_action_id,
     })),
   };
+}
+
+/**
+ * Subject and customer name of these messages, for labels staff read (the Runs list shows "Draft a
+ * reply to Ada Park" instead of a message id). Customer-written: for staff pages only, never for a
+ * model (D6). Ids that aren't uuids or aren't this store's are left out.
+ */
+export async function supportMessageLabels(
+  ctx: StoreCtx,
+  messageIds: readonly string[],
+): Promise<Map<string, { subject: string; customerName: string }>> {
+  const ids = [...new Set(messageIds.map((id) => id.toLowerCase()))].filter(isUuid);
+  if (!ids.length) return new Map();
+  const rows = await ctx.db
+    .selectFrom("support_messages")
+    .innerJoin("customers", "customers.id", "support_messages.customer_id")
+    .select(["support_messages.id", "support_messages.subject", "customers.name"])
+    .where("support_messages.store_id", "=", ctx.storeId)
+    .where("support_messages.id", "in", ids)
+    .execute();
+  return new Map(rows.map((r) => [r.id, { subject: r.subject, customerName: r.name }]));
 }
 
 /**

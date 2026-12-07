@@ -7,7 +7,7 @@
  * agent level (D18). Closing a message and changing the level are staff actions through this API;
  * no agent tool can do either. Tests: apps/api/test/support.test.ts.
  */
-import { listPendingActions } from "@deskhand/agent";
+import { agentActivity, listPendingActions, listRuns } from "@deskhand/agent";
 import {
   AGENT_LEVELS,
   closeSupportMessage,
@@ -15,12 +15,14 @@ import {
   getCustomer,
   getLicense,
   getOrder,
+  getStoreInfo,
   getSupportMessage,
   isUuid,
   listCustomersPage,
   listOrdersPage,
   listSubscriptionsPage,
   listSupportInbox,
+  refundableOrderNumbers,
   setAgentLevel,
   type StoreCtx,
 } from "@deskhand/store";
@@ -30,6 +32,12 @@ import { currentSession } from "../auth.js";
 import type { AppContext } from "../context.js";
 import { notFound, parse } from "../errors.js";
 import { actionView } from "./actions.js";
+
+/** What the demo checklist points at in a freshly seeded store (packages/store/src/seed/fixtures.ts). */
+const REPLY_TOOL = "reply_to_customer";
+const TOUR_DRAFT_CUSTOMER = "felix.brandt@example.com";
+const TOUR_REFUSE_ORDER = 1042;
+const TOUR_APPROVE_ORDER = 1214;
 
 const limit = z.coerce.number().int().min(1).max(100).optional();
 const text = z.string().max(200).optional();
@@ -121,6 +129,52 @@ export function storeRoutes(ctx: AppContext) {
         { ...storeCtx(request), idempotencyKey: `close-support-message:${p.id}`, actor: "staff" },
         { messageId: p.id },
       );
+    });
+
+    // The demo's "Try it" checklist: what this visitor has done so far, and what each step should
+    // open next. Everything is read from this session's own store (D13); nothing here is settable.
+    app.get("/api/tour", async (request) => {
+      const sctx = storeCtx(request);
+      const store = await getStoreInfo(ctx.db, sctx.storeId);
+      if (!store?.isDemo) throw notFound("tour");
+      const [activity, pending, inbox, refundable, runs] = await Promise.all([
+        agentActivity(ctx.db, sctx.storeId),
+        listPendingActions(ctx.db, sctx.storeId, { status: "pending" }),
+        listSupportInbox(sctx, { status: "open", limit: 100 }),
+        refundableOrderNumbers(sctx, [TOUR_REFUSE_ORDER, TOUR_APPROVE_ORDER]),
+        listRuns(ctx.db, sctx.storeId, { limit: 1 }),
+      ]);
+      const live = pending.filter((a) => a.expiresAt.getTime() > sctx.now.getTime());
+      const reply = activity.actions[REPLY_TOOL] ?? {};
+      const executedOther = Object.entries(activity.actions).some(
+        ([tool, by]) => tool !== REPLY_TOOL && (by.executed ?? 0) > 0,
+      );
+      const pendingReply = live.find((a) => a.tool === REPLY_TOOL);
+      const pendingReplyMessage = (pendingReply?.input as { messageId?: unknown } | undefined)?.messageId;
+      // The message whose draft shows the most: the customer who was charged twice. Any open one will do.
+      const draftMessage =
+        inbox.items.find((m) => m.customer.email === TOUR_DRAFT_CUSTOMER) ?? inbox.items.at(-1) ?? null;
+      // Step 3 and step 4 ask about different orders when they can, so doing one leaves the other possible.
+      const refuseOrder = refundable.find((n) => n !== TOUR_APPROVE_ORDER) ?? refundable[0] ?? null;
+      const approveOrder = refundable.includes(TOUR_APPROVE_ORDER)
+        ? TOUR_APPROVE_ORDER
+        : (refundable.find((n) => n !== refuseOrder) ?? refundable[0] ?? null);
+      return {
+        done: {
+          drafted: Object.values(reply).some((n) => (n ?? 0) > 0),
+          sent: (reply.executed ?? 0) > 0,
+          refused: activity.refusedByLevel,
+          approved: executedOther,
+        },
+        draftMessage: draftMessage
+          ? { id: draftMessage.id, subject: draftMessage.subject, customerName: draftMessage.customer.name }
+          : null,
+        pendingReplyMessageId: typeof pendingReplyMessage === "string" ? pendingReplyMessage : null,
+        pendingActionWaiting: live.some((a) => a.tool !== REPLY_TOOL),
+        refuseOrder,
+        approveOrder,
+        latestRunId: runs[0]?.id ?? null,
+      };
     });
 
     // D18: the store's agent level.

@@ -336,6 +336,69 @@ export async function appendEvent(db: Database, runId: string, event: RunEvent):
   }
 }
 
+/**
+ * How long each of these runs waited for a person to approve or decline, from its run_finished
+ * event. Runs that never waited, or haven't finished, are left out. Lets a run list show the
+ * agent's working time apart from the approver's.
+ */
+export async function runApprovalWaits(
+  db: Database,
+  storeId: string,
+  runIds: readonly string[],
+): Promise<Map<string, number>> {
+  if (!runIds.length) return new Map();
+  const rows = await db
+    .selectFrom("run_events as e")
+    .innerJoin("runs as r", "r.id", "e.run_id")
+    .select(["e.run_id", "e.payload"])
+    .where("r.store_id", "=", storeId)
+    .where("e.run_id", "in", [...runIds])
+    .where("e.type", "=", "run_finished")
+    .execute();
+  const waits = new Map<string, number>();
+  for (const row of rows) {
+    const ms = (row.payload as { approvalWaitMs?: unknown }).approvalWaitMs;
+    if (typeof ms === "number" && Number.isSafeInteger(ms) && ms > 0) waits.set(row.run_id, ms);
+  }
+  return waits;
+}
+
+/**
+ * What a visitor has done with the agent in this store, for the demo's "Try it" checklist. Read
+ * from the rows the product already keeps (proposed and decided actions, run events), so it is
+ * true after a reload and whatever order the steps were done in.
+ */
+export async function agentActivity(
+  db: Database,
+  storeId: string,
+): Promise<{
+  /** tool -> status -> how many actions. */
+  actions: Record<string, Partial<Record<PendingActionStatus, number>>>;
+  /** A guarded tool was refused because of the store's agent level (D18). */
+  refusedByLevel: boolean;
+}> {
+  const [counts, refused] = await Promise.all([
+    db
+      .selectFrom("pending_actions")
+      .select((eb) => ["tool", "status", eb.fn.countAll<string>().as("n")])
+      .where("store_id", "=", storeId)
+      .groupBy(["tool", "status"])
+      .execute(),
+    db
+      .selectFrom("run_events as e")
+      .innerJoin("runs as r", "r.id", "e.run_id")
+      .select("e.seq")
+      .where("r.store_id", "=", storeId)
+      .where("e.type", "=", "tool_finished")
+      .where(sql<boolean>`e.payload -> 'error' ->> 'code' = 'agent_level'`)
+      .limit(1)
+      .execute(),
+  ]);
+  const actions: Record<string, Partial<Record<PendingActionStatus, number>>> = {};
+  for (const c of counts) (actions[c.tool] ??= {})[c.status] = Number(c.n);
+  return { actions, refusedByLevel: refused.length > 0 };
+}
+
 /** Stored events of a run of this store with seq > afterSeq, in order (D12 reconnect). */
 export async function listRunEvents(
   db: Database,

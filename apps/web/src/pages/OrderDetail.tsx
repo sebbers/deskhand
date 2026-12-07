@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link, useParams } from "react-router";
-import { Badge, StatusBadge } from "../components/Badge";
+import { Badge, DuplicateChargeBadge, StatusBadge } from "../components/Badge";
 import { CustomerText } from "../components/CustomerText";
 import { PageHeader, Section, useDocumentTitle } from "../components/Page";
 import { Empty, ErrorState, Loading } from "../components/States";
@@ -9,14 +9,16 @@ import { formatCents, formatDate, formatDateTime } from "../lib/format";
 
 export function OrderDetailPage() {
   const { number = "" } = useParams();
-  useDocumentTitle(`Order #${number}`);
   const order = useQuery({ queryKey: ["order", number], queryFn: () => api.order(number) });
+  // The route takes a number or an id; the title always shows the number once it is known.
+  const label = order.data ? `#${order.data.number}` : /^\d+$/.test(number) ? `#${number}` : "";
+  useDocumentTitle(`Order ${label}`.trim());
 
   if (order.isPending) return <Loading />;
   if (order.isError)
     return (
       <section className="page">
-        <PageHeader title={`Order #${number}`} kicker={<Link to="/orders">Orders</Link>} />
+        <PageHeader title={`Order ${label}`.trim()} kicker={<Link to="/orders">Orders</Link>} />
         <ErrorState error={order.error} onRetry={() => void order.refetch()} />
       </section>
     );
@@ -28,7 +30,7 @@ export function OrderDetailPage() {
     <section className="page">
       <PageHeader title={`Order #${o.number}`} kicker={<Link to="/orders">Orders</Link>}>
         <span className="flags">
-          {o.duplicateCharge ? <Badge tone="danger">Duplicate charge</Badge> : null}
+          <DuplicateChargeBadge charged={o.duplicateCharge} refunded={o.duplicateChargeRefunded} />
           {o.withinRefundWindow === false ? <Badge tone="neutral">Outside refund window</Badge> : null}
           {o.refundedTotalCents > 0 ? (
             <Badge tone="info">
@@ -133,15 +135,19 @@ export function OrderDetailPage() {
           <tbody>
             {o.payments.map((p) => (
               <tr key={p.id}>
-                <th scope="row">{formatDateTime(p.capturedAt)}</th>
-                <td>{p.method}</td>
+                <th scope="row" className="wrap-date">
+                  {formatDateTime(p.capturedAt)}
+                </th>
+                <td className="nowrap">{p.method}</td>
                 <td className="num">{money(p.amountCents)}</td>
                 <td className="num">
                   {p.refundedCents > 0 ? money(p.refundedCents) : <span className="muted">—</span>}
                 </td>
                 <td className="num">{money(p.refundableCents)}</td>
                 <td>
-                  {p.duplicateOfEarlierPayment ? <Badge tone="danger">Duplicate of earlier payment</Badge> : null}
+                  {p.duplicateOfEarlierPayment ? (
+                    <Badge tone={o.duplicateChargeRefunded ? "neutral" : "danger"}>Duplicate of earlier payment</Badge>
+                  ) : null}
                 </td>
               </tr>
             ))}
@@ -166,7 +172,9 @@ export function OrderDetailPage() {
             <tbody>
               {o.refunds.map((r) => (
                 <tr key={r.id}>
-                  <th scope="row">{formatDateTime(r.createdAt)}</th>
+                  <th scope="row" className="wrap-date">
+                    {formatDateTime(r.createdAt)}
+                  </th>
                   <td className="num">{money(r.amountCents)}</td>
                   <td className="wrap">{r.reason ?? <span className="muted">—</span>}</td>
                 </tr>

@@ -63,7 +63,13 @@ async function newDemoStore(ctx: AppContext, ip: string) {
 async function storeView(ctx: AppContext, storeId: string) {
   const store = await getStoreInfo(ctx.db, storeId);
   if (!store) throw notFound("store");
-  return { storeId: store.id, name: store.name, expiresAt: store.expiresAt?.toISOString() ?? null };
+  return {
+    storeId: store.id,
+    name: store.name,
+    expiresAt: store.expiresAt?.toISOString() ?? null,
+    // Demo stores get the "Try it" checklist. Read from the store row; a visitor cannot set it.
+    isDemo: store.isDemo,
+  };
 }
 
 export function publicSessionRoutes(ctx: AppContext) {

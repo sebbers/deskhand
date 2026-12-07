@@ -367,7 +367,16 @@ describe("restart recovery", () => {
     expect(await recoverInterruptedRuns(h.app.ctx)).toBeGreaterThanOrEqual(1);
     const r = await runStatus(t.cookie, runId);
     expect(r.run).toMatchObject({ status: "failed", reason: "interrupted" });
-    expect((await listRunEvents(h.t.db, { storeId: t.storeId, runId })).at(-1)!.type).toBe("run_finished");
+    const events = await listRunEvents(h.t.db, { storeId: t.storeId, runId });
+    expect(events.at(-1)!.type).toBe("run_finished");
+    // The approval is closed in the trace too: its card must not keep asking for a decision.
+    // Not "expired" (that is an approval window running out): closed because the run was cut off.
+    expect(events.at(-2)).toMatchObject({
+      type: "approval_resolved",
+      actionId: action.id,
+      decision: "declined",
+      reason: "run_interrupted",
+    });
     expect((await post(t.cookie, `/api/actions/${action.id}/approve`)).statusCode).toBe(409);
     expect((await runStatus(t.cookie, evalRun)).run.status).toBe("running");
   });

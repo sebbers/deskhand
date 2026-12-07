@@ -94,7 +94,8 @@ const stored: IncomingEvent[] = [
     name: "refund_payment",
     ok: true,
     result: { refundId: "r1" },
-    durationMs: 6950,
+    durationMs: 150,
+    waitMs: 6800,
   },
   {
     seq: 10,
@@ -122,6 +123,7 @@ const stored: IncomingEvent[] = [
     turns: 2,
     usage,
     costMicros: 3100,
+    approvalWaitMs: 6800,
   },
 ] as IncomingEvent[];
 
@@ -160,7 +162,11 @@ describe("chatReducer", () => {
       status: "ok",
       toolKind: "guarded",
       result: { refundId: "r1" },
+      // The tool's own time, and the approver's beside it.
+      durationMs: 150,
+      waitMs: 6800,
     });
+    expect(read).not.toHaveProperty("waitMs");
     expect(byKind(s, "approval")[0]).toMatchObject({ actionId: "act-1", decision: "approved", ok: true });
     expect(byKind(s, "finish")[0]).toMatchObject({
       status: "finished",
@@ -168,6 +174,13 @@ describe("chatReducer", () => {
       costMicros: 3100,
       model: "fake-1",
       elapsedMs: 10_500,
+      approvalWaitMs: 6800,
+    });
+    // A readable title replaces the id-only request in the bubble; the request text is kept.
+    const labelled = chatReducer(s, { type: "request_label", runId: RUN, label: "Draft a reply to Ada Park" });
+    expect(byKind(labelled, "user")[0]).toMatchObject({
+      text: "Refund order 1042 but keep her license active",
+      display: "Draft a reply to Ada Park",
     });
     expect(byKind(s, "user")[0]!.text).toBe("Refund order 1042 but keep her license active");
     expect(s.activeRunId).toBeNull();
@@ -205,6 +218,41 @@ describe("chatReducer", () => {
       ev(stored[3]!),
     ]);
     expect(byKind(s, "assistant")).toEqual([expect.objectContaining({ text: "I'll refund the payment." })]);
+  });
+
+  it("a run that ends with an approval still open closes the card, and ends only once", () => {
+    const open = stored.filter(
+      (e) => !["approval_resolved", "tool_finished", "run_finished"].includes(e.type) || e.seq! < 7,
+    );
+    const end = { type: "run_finished", status: "failed", reason: "interrupted", turns: 1, usage, costMicros: 0 };
+    const s = run(initialChatState(), [
+      ...open.map(ev),
+      ev({ ...end, seq: 20 } as IncomingEvent),
+      ev({ ...end, seq: 21, status: "stopped", reason: "aborted" } as IncomingEvent),
+    ]);
+    // Closed by the run ending, not by a person and not by the approval window running out.
+    expect(byKind(s, "approval")[0]).toMatchObject({ decision: "declined", reason: "run_interrupted" });
+    const stoppedRun = run(initialChatState(), [
+      ...open.map(ev),
+      ev({ ...end, seq: 20, status: "stopped", reason: "aborted" } as IncomingEvent),
+    ]);
+    expect(byKind(stoppedRun, "approval")[0]).toMatchObject({ decision: "declined", reason: "run_stopped" });
+    // The server's own event carries the reason through.
+    const told = run(initialChatState(), [
+      ...open.map(ev),
+      ev({
+        type: "approval_resolved",
+        actionId: (byKind(s, "approval")[0] as { actionId: string }).actionId,
+        decision: "declined",
+        ok: true,
+        reason: "run_stopped",
+        seq: 19,
+      } as IncomingEvent),
+    ]);
+    expect(byKind(told, "approval")[0]).toMatchObject({ decision: "declined", reason: "run_stopped" });
+    expect(byKind(s, "finish")).toHaveLength(1);
+    expect(byKind(s, "finish")[0]).toMatchObject({ reason: "interrupted" });
+    expect(s.activeRunId).toBeNull();
   });
 
   it("ignores stray deltas after run_finished", () => {

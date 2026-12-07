@@ -144,8 +144,18 @@ Neon's free plan has a hard storage cap (check the current figure). What bounds 
 - Every store route takes the store from the session cookie (D13); an id from another store is
   a 404. The tests for this are in `apps/api/test/session.test.ts`, `support.test.ts` and
   `mcp.test.ts`.
+- What the scripted replies cover: the Draft a reply button, every suggested prompt in the
+  assistant panel at both agent levels, and any request with an order number (a lookup, or a
+  refund proposal with the word "refund"). Drafts and answers state what the lookups returned.
+  Anything else gets a one-line pointer to those. Every closing reply says it is rehearsal mode.
+- Visitors land on Support with a "Try it" checklist of five steps (draft, send, a refused
+  refund, an approved refund, the run trace). It is shown for demo stores only, ticks from what
+  the store records, and every step works on the scripted replies.
+- The landing page has a hidden slot for a "Watch the two-minute tour" link. Put the video's
+  https address in `apps/web/src/lib/config.ts` (`TOUR_VIDEO_ADDRESS`) and redeploy; while it is
+  empty no link is shown.
 - If the machine stops while a run is waiting for an approval, that run ends as "interrupted" on
-  the next start. Fly counts an open connection (the run's event stream) as activity, so this
+  the next start, and its approval card reads "Expired". Fly counts an open connection (the run's event stream) as activity, so this
   should need a closed tab; it was not observed on Fly.
 
 ## Resetting the demo

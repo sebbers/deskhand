@@ -6,11 +6,13 @@ import {
   getRun,
   listRunEvents,
   listRuns,
+  runApprovalWaits,
   STOP_NOTICES,
   type RunEvent,
   type RunRow,
   type StoredRunEvent,
 } from "@deskhand/agent";
+import { supportMessageLabels } from "@deskhand/store";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { currentSession } from "../auth.js";
@@ -22,8 +24,57 @@ const HEARTBEAT_MS = 15_000;
 
 const runIdParams = z.object({ runId: z.string().max(100) });
 
-export function runSummary(run: RunRow) {
+/** What a run list needs beyond the run row: see describeRuns. */
+export interface RunExtras {
+  /** Time the run waited for a person's approval; the rest of its elapsed time is the agent's. */
+  approvalWaitMs: number;
+  /** A readable title for a request that carries only an id ("Draft a reply to support message <uuid>"). */
+  requestLabel: string | null;
+}
+
+const DRAFT_REQUEST =
+  /^\s*Draft a reply to support message ([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.?\s*$/i;
+
+/**
+ * The extras for these runs, in two queries. The label holds the customer's name and subject: it
+ * goes to staff pages only. The request the model saw keeps the bare id (D6).
+ */
+export async function describeRuns(
+  ctx: AppContext,
+  storeId: string,
+  runs: readonly RunRow[],
+): Promise<Map<string, RunExtras>> {
+  const messageIdOf = (run: RunRow) => DRAFT_REQUEST.exec(run.request ?? "")?.[1]?.toLowerCase() ?? null;
+  const [waits, labels] = await Promise.all([
+    runApprovalWaits(
+      ctx.db,
+      storeId,
+      runs.map((r) => r.id),
+    ),
+    supportMessageLabels(
+      { db: ctx.db, storeId, now: ctx.now() },
+      runs.flatMap((r) => messageIdOf(r) ?? []),
+    ),
+  ]);
+  return new Map(
+    runs.map((run) => {
+      const id = messageIdOf(run);
+      const message = id ? labels.get(id) : undefined;
+      return [
+        run.id,
+        {
+          approvalWaitMs: waits.get(run.id) ?? 0,
+          requestLabel: message ? `Draft a reply to ${message.customerName}: \u201c${message.subject}\u201d` : null,
+        },
+      ];
+    }),
+  );
+}
+
+export function runSummary(run: RunRow, extras?: RunExtras) {
   return {
+    approvalWaitMs: extras?.approvalWaitMs ?? 0,
+    requestLabel: extras?.requestLabel ?? null,
     id: run.id,
     conversationId: run.conversationId,
     status: run.status,
@@ -72,7 +123,8 @@ export function runRoutes(ctx: AppContext) {
         request.query,
       );
       const runs = await listRuns(ctx.db, storeId, { conversationId: q.conversationId, limit: q.limit ?? 20 });
-      return { items: runs.map(runSummary) };
+      const extras = await describeRuns(ctx, storeId, runs);
+      return { items: runs.map((r) => runSummary(r, extras.get(r.id))) };
     });
 
     app.get("/api/runs/:runId", async (request) => {
@@ -81,7 +133,8 @@ export function runRoutes(ctx: AppContext) {
       const run = await getRun(ctx.db, storeId, runId);
       if (!run) throw notFound("run");
       const events = await listRunEvents(ctx.db, { storeId, runId });
-      return { run: { ...runSummary(run), ...endOf(events) }, events };
+      const extras = await describeRuns(ctx, storeId, [run]);
+      return { run: { ...runSummary(run, extras.get(run.id)), ...endOf(events) }, events };
     });
 
     app.post("/api/runs/:runId/stop", async (request, reply) => {
@@ -179,9 +232,10 @@ export function runRoutes(ctx: AppContext) {
       const runs = await listRuns(ctx.db, storeId, { conversationId: id, limit: 200, order: "asc" });
       const messages: { role: "user" | "assistant"; text: string; runId: string }[] = [];
       const summaries = [];
+      const extras = await describeRuns(ctx, storeId, runs);
       for (const run of runs) {
         const events = await listRunEvents(ctx.db, { storeId, runId: run.id });
-        summaries.push({ ...runSummary(run), ...endOf(events) });
+        summaries.push({ ...runSummary(run, extras.get(run.id)), ...endOf(events) });
         if (run.request) messages.push({ role: "user", text: run.request, runId: run.id });
         const text = events
           .flatMap((e) => (e.type === "assistant_text" ? [e.text] : []))

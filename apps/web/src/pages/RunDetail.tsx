@@ -1,16 +1,28 @@
 /** Trace viewer (D8): the run's stored events as a timeline, with per-turn usage and totals. */
 import { useQuery } from "@tanstack/react-query";
+import { useEffect } from "react";
 import { Link, useParams } from "react-router";
 import { Badge, StatusBadge } from "../components/Badge";
 import { JsonBlock } from "../components/JsonBlock";
 import { PageHeader, Section, useDocumentTitle } from "../components/Page";
 import { ErrorState, Loading } from "../components/States";
 import { policyNotesOf } from "../agent/ApprovalCard";
+import { CLOSED_BY_RUN } from "../agent/closedByRun";
 import { MessageText } from "../agent/MessageText";
 import { stopNotice } from "../agent/runState";
 import { StatusIcon } from "../agent/ToolStep";
 import { api } from "../lib/api";
-import { formatDateTime, formatDuration, formatInt, formatMicros, humanize, totalTokens } from "../lib/format";
+import { useSession } from "../lib/session";
+import { updateTourLocal } from "../tour/progress";
+import {
+  formatDateTime,
+  formatDuration,
+  formatInt,
+  formatMicros,
+  humanize,
+  totalTokens,
+  workAndWait,
+} from "../lib/format";
 import type { StoredRunEvent } from "../lib/types";
 
 type Ev<T extends StoredRunEvent["type"]> = Extract<StoredRunEvent, { type: T }>;
@@ -65,6 +77,13 @@ export function RunDetailPage() {
     },
   });
 
+  // The demo checklist's last step: a trace was actually opened and shown (tour/steps.ts).
+  const storeId = useSession().data?.storeId;
+  const shown = trace.data?.run.id;
+  useEffect(() => {
+    if (storeId && shown) updateTourLocal(storeId, { traceOpened: true });
+  }, [storeId, shown]);
+
   if (trace.isPending) return <Loading />;
   if (trace.isError)
     return (
@@ -77,6 +96,7 @@ export function RunDetailPage() {
   const { run, events } = trace.data;
   const t0 = Date.parse(run.startedAt);
   const elapsed = run.finishedAt ? Date.parse(run.finishedAt) - t0 : NaN;
+  const time = Number.isNaN(elapsed) ? null : workAndWait(elapsed, run.approvalWaitMs);
   const rows = buildTimeline(events);
   const started = events.find((e): e is Ev<"run_started"> => e.type === "run_started");
   const turnsWithUsage = events.filter((e): e is Ev<"turn_finished"> => e.type === "turn_finished");
@@ -87,7 +107,15 @@ export function RunDetailPage() {
       <PageHeader title="Run trace" kicker={<Link to="/runs">Runs</Link>}>
         <StatusBadge status={run.status} />
       </PageHeader>
-      {started?.request ? <blockquote className="run-request-quote">{started.request}</blockquote> : null}
+      {run.requestLabel || started?.request ? (
+        <blockquote className="run-request-quote">
+          {run.requestLabel || started?.request}
+          {/* The label is for people. What the model was given is the id-only request below it. */}
+          {run.requestLabel && started?.request ? (
+            <span className="run-request-raw">Sent to the assistant as: {started.request}</span>
+          ) : null}
+        </blockquote>
+      ) : null}
 
       <dl className="facts facts-wide">
         <div>
@@ -117,9 +145,12 @@ export function RunDetailPage() {
           <dd className="num-lg">{formatMicros(run.costMicros)}</dd>
         </div>
         <div>
-          <dt>Time</dt>
+          <dt>Agent time</dt>
           <dd>
-            {Number.isNaN(elapsed) ? "running…" : formatDuration(elapsed)}
+            {time ? formatDuration(time.workMs) : "running…"}
+            {time && time.waitMs > 0 ? (
+              <span className="muted block">+ {formatDuration(time.waitMs)} waiting for approval</span>
+            ) : null}
             <span className="muted block">{formatDateTime(run.startedAt)}</span>
           </dd>
         </div>
@@ -214,7 +245,10 @@ function TimelineRow({ row }: { row: Row }) {
           <Badge tone={row.started.kind === "guarded" ? "warn" : row.started.kind === "write" ? "info" : "neutral"}>
             {row.started.kind}
           </Badge>
-          <span className="tool-duration">{f ? formatDuration(f.durationMs) : ""}</span>
+          <span className="tool-duration">
+            {f ? formatDuration(f.durationMs) : ""}
+            {f?.waitMs ? <span className="tool-wait"> + {formatDuration(f.waitMs)} waiting for approval</span> : null}
+          </span>
         </summary>
         <div className="tool-body">
           <JsonBlock label="Input" value={row.started.input} />
@@ -249,7 +283,13 @@ function TimelineRow({ row }: { row: Row }) {
         <p>
           {r ? (
             <>
-              <StatusBadge status={r.decision} />{" "}
+              {r.reason ? (
+                <>
+                  <Badge tone="neutral">{CLOSED_BY_RUN[r.reason].label}</Badge> {CLOSED_BY_RUN[r.reason].text}
+                </>
+              ) : (
+                <StatusBadge status={r.decision} />
+              )}{" "}
               {r.decision === "approved"
                 ? r.ok
                   ? "Carried out."
@@ -307,7 +347,11 @@ function TimelineRow({ row }: { row: Row }) {
     case "tool_finished":
       return <p className="tl-label">Tool {e.name} finished</p>;
     case "approval_resolved":
-      return <p className="tl-label">Approval {e.decision}</p>;
+      return (
+        <p className="tl-label">
+          {e.reason ? `Approval closed: ${CLOSED_BY_RUN[e.reason].label.toLowerCase()}` : `Approval ${e.decision}`}
+        </p>
+      );
     default:
       return <JsonBlock value={e} />;
   }

@@ -11,7 +11,7 @@ No accounts in v1. A visitor gets their own freshly seeded demo store, which exp
 - `POST /api/demo` → 201 `{ storeId, name, expiresAt }`. Seeds a store (asOf = today) and sets an
   httpOnly, SameSite=Lax cookie `dh_session` (random token; only its sha256 is stored). A visitor who
   already has a live session gets their existing store back (200).
-- `GET /api/session` → `{ storeId, name, expiresAt, today, provider: { name, model }, limits: { runsPerHour, dailySpendCapMicros } }` or 401.
+- `GET /api/session` → `{ storeId, name, expiresAt, isDemo, today, provider: { name, model }, limits: { runsPerHour, dailySpendCapMicros } }` or 401. `isDemo` is the store's own flag; the web app shows the "Try it" checklist when it is true.
 - `POST /api/session/reset` → re-seeds: a new store for the same session; the old one is purged.
 
 Every route below needs the cookie and is scoped to its store.
@@ -20,7 +20,7 @@ Every route below needs the cookie and is scoped to its store.
 
 - `GET /api/customers?q=&limit=50&cursor=` → `{ items: [{ id, name, email, orderCount, totalSpentCents, createdAt }], nextCursor }`
 - `GET /api/customers/:id` → getCustomer service shape
-- `GET /api/orders?q=&customerId=&limit=50&cursor=` → `{ items: [{ id, number, customer: { id, name }, totalCents, refundedCents, createdAt, flags: { duplicateCharge, withinRefundWindow } }], nextCursor }` (q matches order number or customer name/email)
+- `GET /api/orders?q=&customerId=&limit=50&cursor=` → `{ items: [{ id, number, customer: { id, name }, totalCents, refundedCents, createdAt, flags: { duplicateCharge, duplicateChargeRefunded, withinRefundWindow } }], nextCursor }` (q matches order number or customer name/email)
 - `GET /api/orders/:number` → getOrder service shape
 - `GET /api/subscriptions?status=` → `{ items: [...] }`
 - `GET /api/licenses/:idOrKey` → getLicense service shape
@@ -32,6 +32,10 @@ Customer-written fields are returned as plain strings here (the UI renders them 
 
 ## Store settings (D18)
 
+- `GET /api/tour` → `{ done: { drafted, sent, refused, approved }, draftMessage: { id, subject, customerName } | null, pendingReplyMessageId, pendingActionWaiting, refuseOrder, approveOrder, latestRunId }`. Demo stores only (404 otherwise). Read-only, and only from the session's store (D13). It backs the "Try it" checklist:
+  - `done` is derived from rows the product keeps: `drafted` = a reply was proposed, `sent` = a reply action was executed, `refused` = a run's guarded tool was refused with `agent_level` (D18), `approved` = any other guarded action was executed.
+  - the rest says what each step should open: an open message to draft for (the charged-twice one while it is open, else any open one, else null), a draft already waiting, an action already waiting, and two orders that still have money to refund (1042 and 1214 while they do, else the newest that do, else null).
+  - The fifth step (a trace was opened) is a page view, which the store does not record; the web app keeps it in the browser's localStorage per store id.
 - `GET /api/settings` → `{ agentLevel: "draft_only" | "actions_with_approval", agentLevels: [...] }`
 - `POST /api/settings/agent-level` body `{ agentLevel }` → `{ agentLevel }`. Takes effect on the next tool call,
   including in a run that is already going. Actions already waiting for approval are not withdrawn.
@@ -51,9 +55,11 @@ run's messages.
 - `GET /api/runs/:runId/events` — **SSE**. Each event: `id: <seq>` (absent for text_delta),
   `event: <RunEvent.type>`, `data: <JSON RunEvent>`. Replays stored events after `Last-Event-ID` (or the
   `after` query param), then streams live ones; closes after `run_finished`. Heartbeat comment every 15 s.
-- `GET /api/runs/:runId` → `{ run: { id, conversationId, status, provider, model, turns, usage, costMicros, startedAt, finishedAt, error }, events: StoredRunEvent[] }` (the trace).
+- `GET /api/runs/:runId` → `{ run: { id, conversationId, status, provider, model, turns, usage, costMicros, startedAt, finishedAt, error, request, requestLabel, approvalWaitMs }, events: StoredRunEvent[] }` (the trace).
+  - `approvalWaitMs`: how long the run waited for a person to approve or decline. `finishedAt - startedAt` minus this is the agent's working time; pages show the two apart. In the events, a guarded tool's `tool_finished.durationMs` is the tool's own time and its `waitMs` is the wait; `run_finished.approvalWaitMs` is the run's total.
+  - `requestLabel`: for a request that carries only an id (`Draft a reply to support message <uuid>`), a title a person can read (`Draft a reply to Felix Brandt: “Charged twice?”`), else null. It holds customer-written text and is for staff pages only: `request`, which is what the model was given, is unchanged (D6).
 - `GET /api/runs?conversationId=&limit=20` → `{ items: [run summary + first user message] }` newest first.
-- `POST /api/runs/:runId/stop` → 202. Aborts; a pending approval is declined.
+- `POST /api/runs/:runId/stop` → 202. Aborts; a pending approval is declined, with an `approval_resolved` event so its card stops asking. That event carries `reason: "run_stopped"`; a run cut off by a server restart closes its approvals with `reason: "run_interrupted"` (`"run_failed"` for a crash). The stored action status is `declined` in all three; pages word it from the reason ("Run stopped", "Run interrupted"), and "Expired" is kept for an approval window that ran out.
 - `GET /api/conversations/:id` → `{ id, runs: [run summary], messages: [{ role, text, runId }] }`: the chat transcript for reloading the page (text only; tool calls are in each run's trace).
 
 ## Approvals (D4, D14, D15)

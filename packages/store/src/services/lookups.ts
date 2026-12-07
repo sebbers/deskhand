@@ -9,7 +9,7 @@ import { sql } from "kysely";
 import type { Database } from "../database.js";
 import { StoreError, notFound } from "../errors.js";
 import { isUuid, requireUuid, type OrderRef, type StoreCtx } from "./context.js";
-import { duplicatePaymentIds, orderAge, proration } from "./policy.js";
+import { duplicateChargeState, duplicatePaymentIds, orderAge, proration } from "./policy.js";
 
 const clampLimit = (limit: number | null | undefined, def: number, max: number) =>
   Math.min(Math.max(Math.trunc(limit ?? def), 1), max);
@@ -347,6 +347,8 @@ export async function getOrder(ctx: StoreCtx, ref: OrderRef) {
     refundedTotalCents: refundedTotal,
     refundableTotalCents: paidTotal - refundedTotal,
     duplicateCharge: dupIds.size > 0,
+    /** Charged twice, and the extra has since been refunded: nothing is held above the total. */
+    duplicateChargeRefunded: duplicateChargeState(payments, order.total_cents, refundedTotal).state === "refunded",
     refunds: refunds.map((r) => ({
       id: r.id,
       paymentId: r.payment_id,

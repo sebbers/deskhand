@@ -151,7 +151,12 @@ export async function runAttempt(opts: AttemptOptions): Promise<AttemptResult> {
   } finally {
     if (timer) clearTimeout(timer);
   }
-  const wallMs = Math.round(performance.now() - started);
+  // The simulated approver answers at once, but its time is still not the agent's: leave out what
+  // the loop reports as approval wait, so wall clock stays comparable if an approver ever takes time.
+  const approvalWaitMs = rawRuns
+    .flatMap((r) => r.events)
+    .reduce((sum, e) => sum + (e.type === "run_finished" ? (e.approvalWaitMs ?? 0) : 0), 0);
+  const wallMs = Math.max(0, Math.round(performance.now() - started) - approvalWaitMs);
 
   const trace = buildTrace(rawRuns, policyByAction);
   const after = await snapshotStore(db, storeId);

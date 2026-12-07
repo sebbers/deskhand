@@ -1,6 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
 import { api, errorMessage } from "../lib/api";
+import { TOUR_VIDEO_URL } from "../lib/config";
 import { SESSION_KEY } from "../lib/session";
 
 export function Landing() {
@@ -48,6 +49,15 @@ export function Landing() {
         >
           {start.isPending ? "Setting up your store…" : "Start a demo store"}
         </button>
+        {/* The owner's "two-minute tour" link. Hidden until TOUR_VIDEO_URL is set (lib/config.ts). */}
+        {TOUR_VIDEO_URL ? (
+          <p className="landing-tour">
+            <a href={TOUR_VIDEO_URL} target="_blank" rel="noreferrer noopener">
+              Watch the two-minute tour
+              <span className="sr-only"> (opens in a new tab)</span>
+            </a>
+          </p>
+        ) : null}
         {start.isError ? (
           <p className="landing-error" role="alert">
             {errorMessage(start.error)}
