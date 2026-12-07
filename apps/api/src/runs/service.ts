@@ -146,15 +146,32 @@ async function failRun(
 ): Promise<{ event: RunEvent; seq: number | null } | null> {
   const run = await getRun(db, storeId, runId);
   if (!run || (run.status !== "running" && run.status !== "awaiting_approval")) return null;
+  // Approvals nobody will answer now. Each gets its approval_resolved event, so a card for it
+  // stops reading "Needs your approval", and the time it waited is not counted as the agent's.
+  let approvalWaitMs = 0;
   for (const action of await listPendingActions(db, storeId, { runId, status: "pending" })) {
-    await decideAction(db, {
+    const now = ctx.now();
+    const closed = await decideAction(db, {
       storeId,
       actionId: action.id,
       decision: "declined",
       decidedBy: `system: ${reason}`,
       tools: ctx.tools,
-      now: ctx.now(),
-    }).catch(() => undefined);
+      now,
+    }).then(
+      () => true,
+      () => false,
+    );
+    if (!closed) continue;
+    approvalWaitMs += Math.max(0, now.getTime() - action.createdAt.getTime());
+    // Stored as declined (above); the reason says nobody declined it. "expired" is for a window that ran out.
+    await appendEvent(db, runId, {
+      type: "approval_resolved",
+      actionId: action.id,
+      decision: "declined",
+      ok: true,
+      reason: reason === "interrupted" ? "run_interrupted" : "run_failed",
+    });
   }
   const event: RunEvent = {
     type: "run_finished",
@@ -163,6 +180,7 @@ async function failRun(
     turns: run.turns,
     usage: run.usage,
     costMicros: run.costMicros,
+    ...(approvalWaitMs > 0 ? { approvalWaitMs } : {}),
   };
   const seq = await appendEvent(db, runId, event);
   await finishRun(db, runId, { ...event, error: reason });

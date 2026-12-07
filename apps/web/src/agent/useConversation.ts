@@ -69,7 +69,7 @@ export interface Conversation {
    * its own). The current conversation is dropped only once the run has started: when it can't
    * start, the answer says whether the assistant was busy or the start failed, and nothing changes.
    */
-  startFresh: (text: string) => Promise<FreshStart>;
+  startFresh: (text: string, display?: string) => Promise<FreshStart>;
   stop: () => Promise<void>;
   newConversation: () => void;
   markDecided: (actionId: string, decision: "approved" | "declined", ok: boolean | null) => void;
@@ -193,6 +193,7 @@ export function useConversation(opts: { onUnauthenticated?: () => void } = {}): 
         dispatch({ type: "reset", conversationId: id });
         runs.forEach((r, i) => {
           const trace = traces[i];
+          const label = trace?.run.requestLabel ?? r.requestLabel;
           if (trace) applyEvents(r.id, trace.events);
           else
             dispatch({
@@ -200,6 +201,7 @@ export function useConversation(opts: { onUnauthenticated?: () => void } = {}): 
               runId: r.id,
               messages: convo.messages.filter((m) => m.runId === r.id),
             });
+          if (label) dispatch({ type: "request_label", runId: r.id, label });
         });
         const activeIndex = runs.findIndex(
           (r, i) => ACTIVE.includes(r.status) && !(traces[i] && isFinished(traces[i].events)),
@@ -249,7 +251,7 @@ export function useConversation(opts: { onUnauthenticated?: () => void } = {}): 
   );
 
   const startFresh = useCallback(
-    async (text: string): Promise<FreshStart> => {
+    async (text: string, display?: string): Promise<FreshStart> => {
       const message = text.trim();
       const s = stateRef.current;
       if (!message || s.activeRunId || s.starting) {
@@ -269,7 +271,7 @@ export function useConversation(opts: { onUnauthenticated?: () => void } = {}): 
       writeStoredId(created.conversationId);
       const localKey = `${Date.now()}-fresh`;
       dispatch({ type: "reset" });
-      dispatch({ type: "user_message", localKey, text: message });
+      dispatch({ type: "user_message", localKey, text: message, display });
       dispatch({ type: "run_created", localKey, runId: created.runId, conversationId: created.conversationId });
       connect(created.runId, 0);
       void queryClient.invalidateQueries({ queryKey: ["runs"] });

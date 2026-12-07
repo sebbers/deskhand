@@ -18,6 +18,19 @@ export function Badge({
   );
 }
 
+/**
+ * An order that was charged twice: red while the store still holds the extra, calm once it has
+ * been refunded. Both facts come from the server (policy.ts duplicateChargeState).
+ */
+export function DuplicateChargeBadge({ charged, refunded }: { charged: boolean; refunded?: boolean }) {
+  if (!charged) return null;
+  return refunded ? (
+    <Badge tone="neutral">Duplicate charge refunded</Badge>
+  ) : (
+    <Badge tone="danger">Duplicate charge</Badge>
+  );
+}
+
 const STATUS_TONES: Record<string, BadgeTone> = {
   active: "ok",
   open: "warn",

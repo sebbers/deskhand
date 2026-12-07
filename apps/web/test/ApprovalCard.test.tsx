@@ -41,7 +41,7 @@ describe("ApprovalCard", () => {
     expect(notes.querySelectorAll("strong")).toHaveLength(2);
   });
 
-  it("Approve posts to the approve endpoint, then both buttons are disabled", async () => {
+  it("Approve posts to the approve endpoint; the card then says so at the top and has no buttons", async () => {
     const fetchMock = mockFetch(200, { actionId: "act-42", status: "executed", result: { refundId: "r1" } });
     const onDecided = vi.fn();
     render(<ApprovalCard {...props} onDecided={onDecided} />);
@@ -51,9 +51,81 @@ describe("ApprovalCard", () => {
     expect(fetchMock.mock.calls[0]![0]).toBe("/api/actions/act-42/approve");
     expect(fetchMock.mock.calls[0]![1]?.method).toBe("POST");
     expect(onDecided).toHaveBeenCalledWith("approved", expect.objectContaining({ status: "executed" }));
-    expect(screen.getByRole("button", { name: "Approve" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Decline" })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Decline" })).toBeNull();
     expect(screen.getByText("Approved and carried out.")).toBeInTheDocument();
+    // The header no longer says it is waiting.
+    expect(screen.getByTestId("approval-state")).toHaveTextContent(/^Approved and done/);
+    expect(screen.queryByText(/Needs your approval/)).toBeNull();
+  });
+
+  it("starts as 'Needs your approval', and each outcome replaces that header", () => {
+    const state = () => screen.getByTestId("approval-state").textContent;
+    const cases: [Partial<React.ComponentProps<typeof ApprovalCard>>, RegExp][] = [
+      [{ decision: "pending" }, /^Needs your approval/],
+      [{ decision: "declined" }, /^Declined/],
+      [{ decision: "expired" }, /^Expired/],
+      // Nobody declined these: the run ended while they waited.
+      [{ decision: "declined", reason: "run_stopped" }, /^Run stopped/],
+      [{ decision: "declined", reason: "run_interrupted" }, /^Run interrupted/],
+      [{ decision: "declined", reason: "run_failed" }, /^Run failed/],
+      [{ decision: "approved", ok: true }, /^Approved and done/],
+      [{ decision: "executed" }, /^Approved and done/],
+      [{ decision: "approved", ok: false, error: "over-refund" }, /^Approved, but failed/],
+      [{ decision: "approved", ok: null }, /^Approved/],
+    ];
+    for (const [extra, expected] of cases) {
+      const { unmount } = render(<ApprovalCard {...props} {...extra} />);
+      expect(state(), JSON.stringify(extra)).toMatch(expected);
+      expect(screen.queryAllByRole("button").length, JSON.stringify(extra)).toBe(extra.decision === "pending" ? 2 : 0);
+      unmount();
+    }
+  });
+
+  it("a refund of one of two charges shows the order's amounts and the store's note, not 'nothing left'", () => {
+    render(
+      <ApprovalCard
+        {...props}
+        details={{
+          amountCents: 4800,
+          paymentAmountCents: 4800,
+          alreadyRefundedCents: 0,
+          remainingAfterCents: 0,
+          orderTotalCents: 4800,
+          orderPaidCents: 9600,
+          orderPaidAfterCents: 4800,
+          duplicateCharge: true,
+          policyNotes: [
+            "This order was charged twice ($96.00 paid for a $48.00 order); a duplicate charge is refunded in full.",
+            "The customer has still paid for the order and keeps the license (FMT-FBRA-1214-QM4N).",
+          ],
+        }}
+      />,
+    );
+    const row = (label: string) => screen.getByText(label).nextElementSibling?.textContent;
+    expect(row("Refunds a duplicate charge")).toBe("Yes");
+    expect(row("Order total")).toBe("$48.00");
+    expect(row("Paid on the order now")).toBe("$96.00");
+    expect(row("Paid on the order after")).toBe("$48.00");
+    expect(row("Left on this payment after")).toBe("$0.00");
+    const notes = screen.getByRole("list", { name: "Policy notes" });
+    expect(notes).toHaveTextContent("charged twice");
+    expect(notes).toHaveTextContent("keeps the license");
+    expect(notes).not.toHaveTextContent("revoke");
+    // Said once, by the store's note.
+    expect(notes.querySelectorAll("li")).toHaveLength(2);
+  });
+
+  it("a card closed by its run ending says why, and never 'Declined' or 'Expired'", () => {
+    const { unmount } = render(<ApprovalCard {...props} decision="declined" reason="run_stopped" />);
+    const card = screen.getByTestId("approval-state").closest("section")!;
+    expect(card).toHaveTextContent("The run was stopped before anyone decided. Nothing was done.");
+    expect(card).not.toHaveTextContent(/Declined|Expired/);
+    unmount();
+    render(<ApprovalCard {...props} decision="declined" reason="run_interrupted" />);
+    const restarted = screen.getByTestId("approval-state").closest("section")!;
+    expect(restarted).toHaveTextContent("The server restarted while this was waiting");
+    expect(restarted).not.toHaveTextContent(/Declined|Expired/);
   });
 
   it("Decline posts to the decline endpoint", async () => {
@@ -62,7 +134,7 @@ describe("ApprovalCard", () => {
     await userEvent.click(screen.getByRole("button", { name: "Decline" }));
     expect(fetchMock.mock.calls[0]![0]).toBe("/api/actions/act-42/decline");
     expect(screen.getByText("Declined. Nothing was done.")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Approve" })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
   });
 
   it("locks the card when the action was already decided elsewhere (409)", async () => {
@@ -70,7 +142,7 @@ describe("ApprovalCard", () => {
     render(<ApprovalCard {...props} />);
     await userEvent.click(screen.getByRole("button", { name: "Approve" }));
     expect(screen.getByRole("alert")).toHaveTextContent("already decided or has expired");
-    expect(screen.getByRole("button", { name: "Approve" })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
   });
 
   it("keeps the buttons usable after a network error", async () => {
@@ -91,7 +163,7 @@ describe("ApprovalCard", () => {
     render(
       <ApprovalCard {...props} decision="approved" ok={false} error={{ code: "invalid", message: "over-refund" }} />,
     );
-    expect(screen.getByRole("button", { name: "Approve" })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
     expect(screen.getByText("Approved, but it failed: over-refund")).toBeInTheDocument();
     expect(fetchMock).not.toHaveBeenCalled();
   });
@@ -173,12 +245,45 @@ describe("ApprovalCard for reply_to_customer", () => {
     expect(box).toHaveValue(draft);
     expect(screen.getByRole("button", { name: "Send reply" })).toBeInTheDocument();
 
+    // Reset can be undone: one misplaced click does not lose the edit.
+    await userEvent.click(screen.getByRole("button", { name: "Undo reset" }));
+    expect(box).toHaveValue(`${draft} We will confirm by Friday.`);
+    expect(screen.getByRole("button", { name: "Send edited reply" })).toBeInTheDocument();
+    // Typing after a reset keeps the new text and drops the undo.
+    await userEvent.click(screen.getByRole("button", { name: "Reset to the draft" }));
+    await userEvent.type(box, "!");
+    expect(screen.queryByRole("button", { name: "Undo reset" })).toBeNull();
+    // Reset sits before the text box in the page, Send after it: they are not neighbours.
+    const reset = screen.getByRole("button", { name: "Reset to the draft" });
+    const send = screen.getByRole("button", { name: "Send edited reply" });
+    expect(reset.compareDocumentPosition(box) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(box.compareDocumentPosition(send) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
     await userEvent.clear(box);
     expect(screen.getByRole("button", { name: "Send edited reply" })).toBeDisabled(); // an empty reply can't be sent
     await userEvent.type(box, "Hi Ada, on it. Fieldmark Type");
     await userEvent.click(screen.getByRole("button", { name: "Send edited reply" }));
     expect(bodyOf(fetchMock)).toEqual({ editedText: "Hi Ada, on it. Fieldmark Type" });
     expect(screen.getByText("Sent with your edits.")).toBeInTheDocument();
+    expect(screen.getByTestId("approval-state")).toHaveTextContent(/^Sent/);
+  });
+
+  it("typing does not add or remove anything around Send: Reset's slot and both notes are there from the start", async () => {
+    mockFetch(200, {});
+    const { container } = renderCard();
+    // Present but hidden and inert until there is an edit, so its space is already taken.
+    const slot = container.querySelector<HTMLButtonElement>(".approval-reset")!;
+    expect(slot).toBeDisabled();
+    expect(slot.style.visibility).toBe("hidden");
+    expect(screen.queryByRole("button", { name: "Reset to the draft" })).toBeNull();
+    const notes = container.querySelector(".approval-reply-note")!;
+    expect(notes.children).toHaveLength(2);
+    const before = container.querySelectorAll(".approval-card *").length;
+
+    await userEvent.type(screen.getByRole("textbox", { name: /Reply text/ }), "!");
+    expect(screen.getByRole("button", { name: "Reset to the draft" })).toBeEnabled();
+    expect(container.querySelectorAll(".approval-card *").length).toBe(before);
+    expect(container.querySelector(".approval-reply-note")!.children).toHaveLength(2);
   });
 
   it("keeps the card open with the server's message when the edit is rejected (400)", async () => {

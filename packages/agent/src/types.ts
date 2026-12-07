@@ -157,7 +157,10 @@ export type RunEvent =
       ok: boolean;
       result?: unknown;
       error?: { code: string; message: string };
+      /** Time the tool itself took. For a guarded tool this leaves out the wait for a person. */
       durationMs: number;
+      /** Guarded tools: how long the call waited for a person to approve or decline. */
+      waitMs?: number;
     }
   | {
       type: "approval_requested";
@@ -172,6 +175,12 @@ export type RunEvent =
       actionId: string;
       decision: "approved" | "declined" | "expired";
       ok: boolean;
+      /**
+       * Set when no person decided: the run ended while the approval was waiting (stopped by
+       * staff, cut off by a server restart, or failed). The stored status is still "declined";
+       * "expired" is kept for an approval window that ran out.
+       */
+      reason?: ApprovalClosedReason;
       result?: unknown;
       error?: { code: string; message: string };
     }
@@ -183,7 +192,12 @@ export type RunEvent =
       turns: number;
       usage: Usage;
       costMicros: number;
+      /** Total time the run waited for approvals; absent when it never waited. */
+      approvalWaitMs?: number;
     };
 
 /** A stored event as the API returns it. */
 export type StoredRunEvent = RunEvent & { seq: number; at: string };
+
+/** Why an approval was closed without a person deciding it (approval_resolved.reason). */
+export type ApprovalClosedReason = "run_stopped" | "run_interrupted" | "run_failed";

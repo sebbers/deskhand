@@ -182,7 +182,7 @@ export interface AttemptResult {
   judge?: JudgeResult;
   /** Sum of model-turn latencies (excludes tools, approvals, DB). */
   modelLatencyMs: number;
-  /** Whole attempt wall clock, setup and checks excluded. */
+  /** Whole attempt wall clock; setup, checks and time waiting for an approval decision excluded. */
   wallMs: number;
   turns: number;
   toolCalls: number;

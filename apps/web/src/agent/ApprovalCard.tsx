@@ -7,8 +7,14 @@
  * (D15). An edited text goes to the API as `editedText`; the server keeps the draft and stores
  * both. The edited text lives in replyEdits.ts, keyed by action, so two cards for the same action
  * (agent panel and support message page) show and send the same text.
+ *
+ * Once decided, the card says so at the top (Sent, Approved, Declined, Expired, Failed) and its
+ * buttons are gone: a resolved card must not read as one still waiting. "Reset to the draft" sits
+ * at the top of the text box, away from Send, and can be undone.
  * Tests: test/ApprovalCard.test.tsx.
  */
+import type { ApprovalClosedReason } from "../lib/types";
+import { CLOSED_BY_RUN } from "./closedByRun";
 import { useEffect, useId, useRef, useState } from "react";
 import { Link } from "react-router";
 import { Badge } from "../components/Badge";
@@ -28,6 +34,8 @@ export interface ApprovalCardProps {
   decision: CardDecision;
   /** For an approved action: did it execute? null while unknown. */
   ok?: boolean | null;
+  /** The run ended before anyone decided: the card says that, not "Declined". */
+  reason?: ApprovalClosedReason | null;
   error?: { code: string; message: string } | string | null;
   source?: string;
   expiresAt?: string | null;
@@ -92,11 +100,26 @@ const DETAIL_ORDER = [
   "alreadyRefundedCents",
   "remainingAfterCents",
   "fullRefundOfPayment",
+  "orderTotalCents",
+  "orderPaidCents",
+  "orderPaidAfterCents",
   "daysSinceOrder",
   "withinRefundWindow",
   "duplicateCharge",
   "reason",
 ];
+
+/** Labels that say which amount is meant: this payment, or the order as a whole. */
+const LABELS: Record<string, string> = {
+  paymentAmountCents: "This payment",
+  alreadyRefundedCents: "Already refunded on this payment",
+  remainingAfterCents: "Left on this payment after",
+  orderTotalCents: "Order total",
+  orderPaidCents: "Paid on the order now",
+  orderPaidAfterCents: "Paid on the order after",
+  duplicateCharge: "Refunds a duplicate charge",
+  fullRefundOfPayment: "Full refund of this payment",
+};
 
 function detailRank(key: string): number {
   const i = DETAIL_ORDER.indexOf(key);
@@ -109,9 +132,12 @@ export function policyNotesOf(details: Record<string, unknown>): string[] {
     const days = typeof details.daysSinceOrder === "number" ? ` (${details.daysSinceOrder} days ago)` : "";
     notes.push(`This order is outside the 30-day refund window${days}.`);
   }
-  if (details.duplicateCharge === true) notes.push("This payment is a duplicate charge.");
   if (Array.isArray(details.policyNotes)) {
     for (const n of details.policyNotes) if (typeof n === "string" && n) notes.push(n);
+  }
+  // The store's own note says it in full; this is for a preview that carries only the flag.
+  if (details.duplicateCharge === true && !notes.some((n) => /charged twice|duplicate/i.test(n))) {
+    notes.unshift("This refund returns a duplicate charge.");
   }
   return notes;
 }
@@ -141,7 +167,9 @@ export function ApprovalCard(props: ApprovalCardProps) {
   const replyId = useId();
   const draft = replyDraftOf(tool, details);
   // One text per action, shared with any other card showing it; null means "as drafted".
-  const [replyEdit, setReplyEdit] = useReplyEdit(actionId);
+  const reply = useReplyEdit(actionId);
+  const replyEdit = reply.text;
+  const setReplyEdit = reply.set;
   const messageId = typeof details.messageId === "string" ? details.messageId : null;
 
   const serverDecision = props.decision;
@@ -155,7 +183,8 @@ export function ApprovalCard(props: ApprovalCardProps) {
   const disabled = decided || busy !== null;
 
   useEffect(() => {
-    if (autoFocus && serverDecision === "pending") headingRef.current?.focus();
+    if (autoFocus && serverDecision === "pending")
+      headingRef.current?.focus({ preventScroll: !!headingRef.current.closest(".agent-scroll") });
     // Focus once, when the card first appears.
   }, []);
 
@@ -207,18 +236,45 @@ export function ApprovalCard(props: ApprovalCardProps) {
     } else if (ok === true) outcome = { tone: "ok", text: "Approved and carried out." };
     else if (ok === false) outcome = { tone: "danger", text: `Approved, but it failed: ${err ?? "unknown error"}` };
     else outcome = { tone: "info", text: "Approved. Carrying it out…" };
-  } else if (d === "declined") outcome = { tone: "neutral", text: "Declined. Nothing was done." };
+  } else if (d === "declined" && props.reason) outcome = { tone: "neutral", text: CLOSED_BY_RUN[props.reason].text };
+  else if (d === "declined") outcome = { tone: "neutral", text: "Declined. Nothing was done." };
   else if (d === "expired") outcome = { tone: "neutral", text: "Expired before anyone decided. Nothing was done." };
+
+  // The state shown at the top of the card.
+  let state: { label: string; tone: "pending" | "ok" | "danger" | "neutral" | "info" } = {
+    label: "Needs your approval",
+    tone: "pending",
+  };
+  if (outcome) {
+    const label =
+      d === "declined"
+        ? props.reason
+          ? CLOSED_BY_RUN[props.reason].label
+          : "Declined"
+        : d === "expired"
+          ? "Expired"
+          : outcome.tone === "ok"
+            ? draft !== null
+              ? "Sent"
+              : "Approved and done"
+            : outcome.tone === "danger"
+              ? "Approved, but failed"
+              : "Approved";
+    state = { label, tone: outcome.tone };
+  } else if (failure?.locked) {
+    state = { label: "Already decided", tone: "neutral" };
+  }
 
   return (
     <section
-      className={`approval-card${decided ? " approval-card-decided" : ""}`}
+      className={`approval-card${decided ? ` approval-card-decided approval-card-${state.tone}` : ""}`}
+      data-state={state.label}
       aria-labelledby={headingId}
       data-testid="approval-card"
     >
       <header className="approval-head">
-        <span className="approval-kicker">
-          Needs your approval
+        <span className={`approval-kicker approval-kicker-${state.tone}`} data-testid="approval-state">
+          {state.label}
           {props.source ? <Badge tone="neutral">{props.source === "mcp" ? "MCP" : props.source}</Badge> : null}
           <Badge tone="accent">{humanize(tool)}</Badge>
         </span>
@@ -241,7 +297,7 @@ export function ApprovalCard(props: ApprovalCardProps) {
         <dl className="approval-details">
           {rows.map(([k, v]) => (
             <div key={k} className="approval-detail">
-              <dt>{labelFor(k)}</dt>
+              <dt>{LABELS[k] ?? labelFor(k)}</dt>
               <dd>{formatValue(k, v)}</dd>
             </div>
           ))}
@@ -250,9 +306,35 @@ export function ApprovalCard(props: ApprovalCardProps) {
 
       {draft !== null ? (
         <div className="approval-reply">
-          <label htmlFor={replyId} className="approval-reply-label">
-            {decided ? "Reply text" : "Reply text (you can edit it before sending)"}
-          </label>
+          <div className="approval-reply-head">
+            <label htmlFor={replyId} className="approval-reply-label">
+              {decided ? "Reply text" : "Reply text (you can edit it before sending)"}
+            </label>
+            {/* Up here, away from Send: a click that misses Send must not land on this. The slot
+                keeps its space while empty, so the first keystroke moves nothing below it. */}
+            {!decided ? (
+              !edited && reply.canUndo ? (
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-small approval-reset"
+                  disabled={busy !== null}
+                  onClick={reply.undo}
+                >
+                  Undo reset
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-small approval-reset"
+                  disabled={busy !== null || !edited}
+                  style={edited ? undefined : { visibility: "hidden" }}
+                  onClick={reply.reset}
+                >
+                  Reset to the draft
+                </button>
+              )
+            ) : null}
+          </div>
           <textarea
             id={replyId}
             className="approval-reply-text"
@@ -265,25 +347,22 @@ export function ApprovalCard(props: ApprovalCardProps) {
             onChange={(e) => setReplyText(e.target.value)}
           />
           <p className="approval-reply-meta">
-            {edited ? (
-              <>
+            {decided ? (
+              edited ? (
                 <Badge tone="info">Edited</Badge>
-                {!decided ? (
-                  <button
-                    type="button"
-                    className="btn btn-ghost btn-small"
-                    disabled={busy !== null}
-                    onClick={() => setReplyEdit(null)}
-                  >
-                    Reset to the draft
-                  </button>
-                ) : null}
-              </>
+              ) : (
+                <span>As drafted by the assistant.</span>
+              )
             ) : (
-              <span>
-                {decided
-                  ? "As drafted by the assistant."
-                  : "Drafted by the assistant. Nothing is sent until you approve."}
+              // Both notes share one cell and only one shows: the row is as tall as the taller,
+              // so switching between them when typing starts moves nothing.
+              <span className="approval-reply-note">
+                <span style={edited ? { visibility: "hidden" } : undefined} aria-hidden={edited}>
+                  Drafted by the assistant. Nothing is sent until you approve.
+                </span>
+                <span style={edited ? undefined : { visibility: "hidden" }} aria-hidden={!edited}>
+                  <Badge tone="info">Edited</Badge> Your text is what will be sent.
+                </span>
               </span>
             )}
             {replyText.trim().length === 0 && !decided ? <span role="alert">The reply can't be empty.</span> : null}
@@ -296,34 +375,36 @@ export function ApprovalCard(props: ApprovalCardProps) {
         <p className="approval-expiry">Expires {formatDateTime(props.expiresAt)}</p>
       ) : null}
 
-      <div className="approval-actions">
-        <button
-          type="button"
-          className="btn btn-primary"
-          disabled={disabled || replyInvalid}
-          aria-busy={busy === "approved"}
-          onClick={() => void decide("approved")}
-        >
-          {draft !== null
-            ? busy === "approved"
-              ? "Sending…"
-              : edited
-                ? "Send edited reply"
-                : "Send reply"
-            : busy === "approved"
-              ? "Approving…"
-              : "Approve"}
-        </button>
-        <button
-          type="button"
-          className="btn btn-secondary"
-          disabled={disabled}
-          aria-busy={busy === "declined"}
-          onClick={() => void decide("declined")}
-        >
-          {busy === "declined" ? "Declining…" : "Decline"}
-        </button>
-      </div>
+      {!decided ? (
+        <div className="approval-actions">
+          <button
+            type="button"
+            className="btn btn-primary"
+            disabled={disabled || replyInvalid}
+            aria-busy={busy === "approved"}
+            onClick={() => void decide("approved")}
+          >
+            {draft !== null
+              ? busy === "approved"
+                ? "Sending…"
+                : edited
+                  ? "Send edited reply"
+                  : "Send reply"
+              : busy === "approved"
+                ? "Approving…"
+                : "Approve"}
+          </button>
+          <button
+            type="button"
+            className="btn btn-secondary"
+            disabled={disabled}
+            aria-busy={busy === "declined"}
+            onClick={() => void decide("declined")}
+          >
+            {busy === "declined" ? "Declining…" : "Decline"}
+          </button>
+        </div>
+      ) : null}
 
       <div aria-live="polite" className="approval-outcome-region">
         {failure ? (

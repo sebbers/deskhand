@@ -63,7 +63,12 @@ function ToolDetails({ entry }: { entry: ToolEntry }) {
         <span className="tool-name">{humanize(entry.name)}</span>
         <code className="tool-id">{entry.name}</code>
         <Badge tone={KIND_TONE[entry.toolKind] ?? "neutral"}>{entry.toolKind}</Badge>
-        <span className="tool-duration">{entry.durationMs !== null ? formatDuration(entry.durationMs) : ""}</span>
+        <span className="tool-duration">
+          {entry.durationMs !== null ? formatDuration(entry.durationMs) : ""}
+          {entry.waitMs ? (
+            <span className="tool-wait"> + {formatDuration(entry.waitMs)} waiting for approval</span>
+          ) : null}
+        </span>
       </summary>
       <div className="tool-body">
         <JsonBlock label="Input" value={entry.input} />

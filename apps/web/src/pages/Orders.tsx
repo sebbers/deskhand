@@ -1,6 +1,6 @@
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router";
-import { Badge } from "../components/Badge";
+import { Badge, DuplicateChargeBadge } from "../components/Badge";
 import { PageHeader, SearchBox, useDebounced, useDocumentTitle } from "../components/Page";
 import { Empty, ErrorState, Loading } from "../components/States";
 import { api } from "../lib/api";
@@ -83,7 +83,10 @@ export function OrdersPage() {
                   </td>
                   <td>
                     <span className="flags">
-                      {o.flags.duplicateCharge ? <Badge tone="danger">Duplicate charge</Badge> : null}
+                      <DuplicateChargeBadge
+                        charged={o.flags.duplicateCharge}
+                        refunded={o.flags.duplicateChargeRefunded}
+                      />
                       {!o.flags.withinRefundWindow ? (
                         <Badge tone="neutral" title="Placed more than 30 days ago">
                           Outside refund window

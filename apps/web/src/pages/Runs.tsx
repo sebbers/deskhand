@@ -4,7 +4,7 @@ import { StatusBadge } from "../components/Badge";
 import { PageHeader, useDocumentTitle } from "../components/Page";
 import { Empty, ErrorState, Loading } from "../components/States";
 import { api } from "../lib/api";
-import { formatDateTime, formatDuration, formatInt, formatMicros, totalTokens } from "../lib/format";
+import { formatDateTime, formatDuration, formatInt, formatMicros, totalTokens, workAndWait } from "../lib/format";
 import { firstMessageOf } from "../lib/types";
 
 export function RunsPage() {
@@ -43,7 +43,7 @@ export function RunsPage() {
                 Cost
               </th>
               <th scope="col" className="num">
-                Time
+                Agent time
               </th>
               <th scope="col">Started</th>
             </tr>
@@ -51,7 +51,8 @@ export function RunsPage() {
           <tbody>
             {runs.data.items.map((r) => {
               const elapsed = r.finishedAt ? Date.parse(r.finishedAt) - Date.parse(r.startedAt) : NaN;
-              const msg = firstMessageOf(r);
+              const time = Number.isNaN(elapsed) ? null : workAndWait(elapsed, r.approvalWaitMs);
+              const msg = r.requestLabel || firstMessageOf(r);
               return (
                 <tr key={r.id}>
                   <th scope="row" className="run-request">
@@ -64,8 +65,13 @@ export function RunsPage() {
                   <td className="num">{r.turns}</td>
                   <td className="num">{formatInt(totalTokens(r.usage))}</td>
                   <td className="num">{formatMicros(r.costMicros)}</td>
-                  <td className="num">{Number.isNaN(elapsed) ? "—" : formatDuration(elapsed)}</td>
-                  <td>{formatDateTime(r.startedAt)}</td>
+                  <td className="num">
+                    {time ? formatDuration(time.workMs) : "—"}
+                    {time && time.waitMs > 0 ? (
+                      <span className="muted block">+ {formatDuration(time.waitMs)} approval</span>
+                    ) : null}
+                  </td>
+                  <td className="wrap-date">{formatDateTime(r.startedAt)}</td>
                 </tr>
               );
             })}

@@ -9,8 +9,9 @@ import { SeatMeter } from "./OrderDetail";
 
 export function LicenseDetailPage() {
   const { idOrKey = "" } = useParams();
-  useDocumentTitle(`License ${idOrKey}`);
   const license = useQuery({ queryKey: ["license", idOrKey], queryFn: () => api.license(idOrKey) });
+  // Reached by id or by key: the title shows the key once it is known, never a uuid.
+  useDocumentTitle(license.data ? `License ${license.data.key}` : "License");
 
   if (license.isPending) return <Loading />;
   if (license.isError)
@@ -71,7 +72,7 @@ export function LicenseDetailPage() {
                 <tr key={a.id}>
                   {/* Machine names come from the customer's computer (D6): plain text. */}
                   <th scope="row">{a.machine}</th>
-                  <td>{formatDateTime(a.activatedAt)}</td>
+                  <td className="wrap-date">{formatDateTime(a.activatedAt)}</td>
                 </tr>
               ))}
             </tbody>

@@ -157,6 +157,41 @@ describe("runAgent", () => {
     expect(events.find((e) => e.type === "approval_resolved")).toMatchObject({ decision: "approved", ok: true });
   });
 
+  it("time spent waiting for a person is reported apart from the tool's and the run's working time", async () => {
+    const { events } = await run(
+      [
+        { toolCalls: [{ id: "look", name: "get_order", input: { orderNumber: 1042 } }] },
+        {
+          toolCalls: [
+            { id: "refund", name: "refund_order", input: { orderNumber: 1042, amountCents: 100, reason: "x" } },
+          ],
+        },
+        { text: "Done." },
+      ],
+      {
+        approve: async () => {
+          await new Promise((r) => setTimeout(r, 300)); // the approver reading the card
+          return "approved";
+        },
+      },
+    );
+    const finishedTool = (id: string) =>
+      events.find(
+        (e): e is Extract<RunEvent, { type: "tool_finished" }> => e.type === "tool_finished" && e.callId === id,
+      )!;
+    const guarded = finishedTool("refund");
+    expect(guarded.waitMs).toBeGreaterThanOrEqual(290);
+    // The tool's own time (preview, store, execute) does not include the 300 ms wait.
+    expect(guarded.durationMs).toBeLessThan(250);
+    // A read tool never waits, and says nothing about waiting.
+    expect(finishedTool("look")).not.toHaveProperty("waitMs");
+    const end = events.find((e): e is Extract<RunEvent, { type: "run_finished" }> => e.type === "run_finished")!;
+    expect(end.approvalWaitMs).toBe(guarded.waitMs);
+    // A run with no approval has no wait to report.
+    const plain = await run([{ text: "Hello." }]);
+    expect(plain.events.find((e) => e.type === "run_finished")).not.toHaveProperty("approvalWaitMs");
+  });
+
   it("guarded declined -> nothing runs and the model is told", async () => {
     const { result, approvals } = await run(
       [
@@ -296,18 +331,27 @@ describe("runAgent", () => {
   it("abort while waiting for approval stops the run and declines the action", async () => {
     const ac = new AbortController();
     const approvals: ApprovalRequest[] = [];
-    const { result } = await run(
+    const { result, events } = await run(
       [{ toolCalls: [{ name: "refund_order", input: { orderNumber: 1042, amountCents: 100, reason: null } }] }],
       {
         signal: ac.signal,
         approve: (req) => {
           approvals.push(req);
-          setTimeout(() => ac.abort(), 5);
+          setTimeout(() => ac.abort(), 120);
           return new Promise(() => {});
         },
       },
     );
     expect(result).toMatchObject({ status: "stopped", reason: "aborted" });
+    // The trace closes the approval (its card must stop asking) and counts the wait as the approver's.
+    expect(events.find((e) => e.type === "approval_resolved")).toMatchObject({
+      actionId: approvals[0]!.actionId,
+      decision: "declined",
+      // Nobody declined it: the run was stopped. The card words it from this.
+      reason: "run_stopped",
+    });
+    const end = events.find((e): e is Extract<RunEvent, { type: "run_finished" }> => e.type === "run_finished")!;
+    expect(end.approvalWaitMs).toBeGreaterThanOrEqual(100);
     expect(await getPendingAction(t.db, storeId, approvals[0]!.actionId)).toMatchObject({ status: "declined" });
     expect(cat.executions.refund).toBe(0);
     expect(parse(resultsOf(result.messages.at(-1))[0]?.content).error).toMatchObject({ code: "not_run" });

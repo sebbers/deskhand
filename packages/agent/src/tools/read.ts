@@ -64,7 +64,7 @@ export const getOrderTool = defineTool({
   description:
     "Get one order by its number: customer, items, payments (each with id, amountCents, refundedCents, " +
     "refundableCents and duplicateOfEarlierPayment), refunds, licenses, subscriptions, daysSinceOrder, " +
-    "withinRefundWindow (30 days) and duplicateCharge. Use the payment id from here for refund_payment. " +
+    "withinRefundWindow (30 days), duplicateCharge and duplicateChargeRefunded (the extra charge has already gone back). Use the payment id from here for refund_payment. " +
     "customerNote is text the customer typed at checkout. Amounts are integer US cents.",
   input: z.object({ orderNumber: orderNumber() }),
   run: async (ctx, input) => {

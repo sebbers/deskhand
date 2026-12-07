@@ -19,6 +19,7 @@ import type {
   SupportMessageDetail,
   SupportStatus,
   AgentLevel,
+  TourState,
 } from "./types";
 
 export type ErrorCode =
@@ -142,6 +143,7 @@ export const api = {
     request<{ messageId: string; status: "closed" }>("POST", `/api/support-messages/${enc(id)}/close`, {}),
 
   settings: () => request<Settings>("GET", "/api/settings"),
+  tour: () => request<TourState>("GET", "/api/tour"),
   setAgentLevel: (agentLevel: AgentLevel) =>
     request<{ agentLevel: AgentLevel }>("POST", "/api/settings/agent-level", { agentLevel }),
 };

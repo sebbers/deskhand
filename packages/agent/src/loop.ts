@@ -171,6 +171,9 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunResult> {
 
   await emit({ type: "run_started", runId, provider: provider.name, model: provider.model, request: opts.userMessage });
 
+  /** Time this run spent waiting for a person to decide (not the agent's working time). */
+  let approvalWaitMs = 0;
+
   const finish = async (status: RunStatus, reason?: string, notice?: string, error?: unknown): Promise<RunResult> => {
     if (pending) {
       // Every tool call needs a result before the conversation can continue (both providers).
@@ -190,7 +193,15 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunResult> {
       result.reason = reason;
       result.notice = notice ?? STOP_NOTICES[reason] ?? `The run stopped: ${reason}.`;
     }
-    await emit({ type: "run_finished", status, reason, turns, usage, costMicros });
+    await emit({
+      type: "run_finished",
+      status,
+      reason,
+      turns,
+      usage,
+      costMicros,
+      ...(approvalWaitMs > 0 ? { approvalWaitMs: Math.round(approvalWaitMs) } : {}),
+    });
     return result;
   };
 
@@ -267,6 +278,13 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunResult> {
   async function runToolCall(call: ToolCallBlock): Promise<ToolResultBlock> {
     const tool = byName.get(call.name);
     const started = performance.now();
+    // A guarded call waits for a person. That wait is reported on its own (waitMs), so durationMs
+    // is the time the tool itself took and a slow approver doesn't look like a slow agent.
+    let waitMs = 0;
+    const waited = (ms: number) => {
+      waitMs += ms;
+      approvalWaitMs += ms;
+    };
     await emit({
       type: "tool_started",
       callId: call.id,
@@ -283,7 +301,8 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunResult> {
         callId: call.id,
         name: call.name,
         ...payload,
-        durationMs: Math.round(performance.now() - started),
+        durationMs: Math.max(0, Math.round(performance.now() - started - waitMs)),
+        ...(waitMs > 0 ? { waitMs: Math.round(waitMs) } : {}),
       });
       return result;
     };
@@ -317,7 +336,7 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunResult> {
         const result = await tool.run(ctx, parsed.data);
         return done({ type: "tool_result", id: call.id, content: json(result), isError: false }, { ok: true, result });
       }
-      return await runGuarded(call, tool, ctx, parsed.data, done, fail);
+      return await runGuarded(call, tool, ctx, parsed.data, done, fail, waited);
     } catch (err) {
       if (err instanceof StoreError) return fail(err.code, err.message);
       throw err; // unexpected: fails the run
@@ -334,6 +353,7 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunResult> {
       p: { ok: boolean; result?: unknown; error?: { code: string; message: string } },
     ) => Promise<ToolResultBlock>,
     fail: (code: string, message: string) => Promise<ToolResultBlock>,
+    waited: (ms: number) => void,
   ): Promise<ToolResultBlock> {
     // D4: never run directly. Preview (StoreError -> error result), store, ask a person.
     const preview = await tool.preview!(ctx, input);
@@ -350,15 +370,21 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunResult> {
     });
     await emit({ type: "approval_requested", actionId: action.id, callId: call.id, tool: tool.name, input, preview });
 
-    const answer = await waitForApproval({
-      runId,
-      actionId: action.id,
-      callId: call.id,
-      tool: tool.name,
-      input,
-      preview,
-      expiresAt: action.expiresAt,
-    });
+    const askedAt = performance.now();
+    const answer = await waitForApproval(
+      {
+        runId,
+        actionId: action.id,
+        callId: call.id,
+        tool: tool.name,
+        input,
+        preview,
+        expiresAt: action.expiresAt,
+      },
+      // Stopped while waiting: the wait still counts as the approver's time, not the agent's.
+      () => waited(performance.now() - askedAt),
+    );
+    waited(performance.now() - askedAt);
     const decision = typeof answer === "string" ? answer : answer.decision;
     const decidedBy = (typeof answer === "string" ? undefined : answer.decidedBy) ?? "staff";
     const editedText = typeof answer === "string" ? undefined : answer.editedText;
@@ -473,7 +499,7 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunResult> {
   }
 
   /** approve() raced against the abort signal. On abort the action is declined so it can't run later. */
-  async function waitForApproval(request: ApprovalRequest): Promise<ApprovalAnswer> {
+  async function waitForApproval(request: ApprovalRequest, onStopped?: () => void): Promise<ApprovalAnswer> {
     if (!signal) return opts.approve(request);
     if (signal.aborted) throw new Stop("stopped", "aborted");
     let onAbort: () => void = () => undefined;
@@ -492,7 +518,19 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunResult> {
           decidedBy: "system: run stopped",
           tools: opts.tools,
           now: clock(),
-        }).catch(() => undefined);
+        }).then(
+          // The trace says so too, or the card for it would keep asking for a decision.
+          () =>
+            emit({
+              type: "approval_resolved",
+              actionId: request.actionId,
+              decision: "declined",
+              ok: true,
+              reason: "run_stopped",
+            }),
+          () => undefined,
+        );
+        onStopped?.();
       }
       throw err;
     } finally {
