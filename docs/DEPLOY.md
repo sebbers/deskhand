@@ -160,7 +160,7 @@ Neon's free plan has a hard storage cap (check the current figure). What bounds 
 
 ## Resetting the demo
 
-- One visitor's store: "Reset store" in the sidebar.
+- One visitor's store: "Reset store" in the strip at the bottom of the page.
 - Everything: every store expires within 24 hours on its own. To clear it now, empty the
   database in the Neon console (reset the branch, or drop and recreate the database) and run
   `fly deploy --ha=false` again so the release command recreates the schema. There is no admin

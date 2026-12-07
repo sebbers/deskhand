@@ -14,7 +14,9 @@
  * Tests: test/ApprovalCard.test.tsx.
  */
 import type { ApprovalClosedReason } from "../lib/types";
+import { replyCaret } from "../tour/replyCaret";
 import { CLOSED_BY_RUN } from "./closedByRun";
+import { showOnPage } from "./pageCards";
 import { useEffect, useId, useRef, useState } from "react";
 import { Link } from "react-router";
 import { Badge } from "../components/Badge";
@@ -41,6 +43,8 @@ export interface ApprovalCardProps {
   expiresAt?: string | null;
   /** Move keyboard focus to the card when it appears (new approval in the panel). */
   autoFocus?: boolean;
+  /** This card is on the page itself (a draft on its message): the panel points here (pageCards). */
+  onPage?: boolean;
   /**
    * What the action returned once it ran (approval_resolved or the actions list). For a sent reply
    * it holds the text that went out and whether the approver edited it, which is all a reloaded
@@ -187,6 +191,15 @@ export function ApprovalCard(props: ApprovalCardProps) {
       headingRef.current?.focus({ preventScroll: !!headingRef.current.closest(".agent-scroll") });
     // Focus once, when the card first appears.
   }, []);
+
+  const pendingOnPage = !!props.onPage && serverDecision === "pending" && local === null;
+  useEffect(() => {
+    if (!pendingOnPage) return;
+    return showOnPage(actionId, () => {
+      headingRef.current?.scrollIntoView?.({ block: "center" });
+      headingRef.current?.focus({ preventScroll: true });
+    });
+  }, [pendingOnPage, actionId]);
 
   async function decide(decision: "approved" | "declined") {
     if (disabled) return;
@@ -358,7 +371,7 @@ export function ApprovalCard(props: ApprovalCardProps) {
               // so switching between them when typing starts moves nothing.
               <span className="approval-reply-note">
                 <span style={edited ? { visibility: "hidden" } : undefined} aria-hidden={edited}>
-                  Drafted by the assistant. Nothing is sent until you approve.
+                  Written by the assistant. You can change any of it.
                 </span>
                 <span style={edited ? undefined : { visibility: "hidden" }} aria-hidden={!edited}>
                   <Badge tone="info">Edited</Badge> Your text is what will be sent.
@@ -375,6 +388,14 @@ export function ApprovalCard(props: ApprovalCardProps) {
         <p className="approval-expiry">Expires {formatDateTime(props.expiresAt)}</p>
       ) : null}
 
+      <div aria-live="polite" className="approval-outcome-region">
+        {failure ? (
+          <p className="approval-outcome approval-outcome-danger" role="alert">
+            {failure.message}
+          </p>
+        ) : null}
+        {outcome ? <p className={`approval-outcome approval-outcome-${outcome.tone}`}>{outcome.text}</p> : null}
+      </div>
       {!decided ? (
         <div className="approval-actions">
           <button
@@ -394,6 +415,24 @@ export function ApprovalCard(props: ApprovalCardProps) {
                 ? "Approving…"
                 : "Approve"}
           </button>
+          {draft !== null ? (
+            <button
+              type="button"
+              className="btn btn-secondary"
+              disabled={disabled}
+              onClick={() => {
+                // Puts the cursor in the text, at the end of the body and before the signature.
+                const box = document.getElementById(replyId) as HTMLTextAreaElement | null;
+                if (!box) return;
+                box.focus({ preventScroll: true });
+                const at = replyCaret(box.value);
+                box.setSelectionRange?.(at, at);
+                box.scrollIntoView?.({ block: "nearest" });
+              }}
+            >
+              Edit
+            </button>
+          ) : null}
           <button
             type="button"
             className="btn btn-secondary"
@@ -403,17 +442,11 @@ export function ApprovalCard(props: ApprovalCardProps) {
           >
             {busy === "declined" ? "Declining…" : "Decline"}
           </button>
+          <span className="approval-actions-note">
+            {draft !== null ? "Nothing is sent until you approve." : "Nothing changes until you approve."}
+          </span>
         </div>
       ) : null}
-
-      <div aria-live="polite" className="approval-outcome-region">
-        {failure ? (
-          <p className="approval-outcome approval-outcome-danger" role="alert">
-            {failure.message}
-          </p>
-        ) : null}
-        {outcome ? <p className={`approval-outcome approval-outcome-${outcome.tone}`}>{outcome.text}</p> : null}
-      </div>
     </section>
   );
 }

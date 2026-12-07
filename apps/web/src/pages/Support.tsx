@@ -1,5 +1,6 @@
 /**
- * The support inbox (Phase 3 step 1): the list with status (D16) and one message with its replies.
+ * Support (Phase 3 step 1): one message as a conversation, with its status (D16), what the
+ * lookups found and its replies. The list itself is pages/SupportInbox.tsx.
  * "Draft a reply" starts an agent run for that message; the reply comes back as an approval card
  * with an editable text box, here and in the agent panel (D14, D15). Subjects, bodies and names are
  * the customer's own words and are rendered as plain text (D6).
@@ -7,25 +8,17 @@
  */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
-import { Link, useOutletContext, useParams, useSearchParams } from "react-router";
+import { Link, useOutletContext, useParams } from "react-router";
 import { ApprovalCard } from "../agent/ApprovalCard";
 import { Badge, StatusBadge } from "../components/Badge";
 import { CustomerText } from "../components/CustomerText";
-import { PageHeader, Section, useDocumentTitle } from "../components/Page";
-import { Empty, ErrorState, Loading } from "../components/States";
+import { PageHeader, useDocumentTitle } from "../components/Page";
+import { ErrorState, Loading } from "../components/States";
 import { api, errorMessage } from "../lib/api";
 import { formatDateTime } from "../lib/format";
-import type { SupportStatus } from "../lib/types";
+import { lookupFacts } from "../lib/lookupFacts";
 import type { ShellContext } from "./Shell";
-
-const FILTERS: { value: SupportStatus | "all"; label: string }[] = [
-  { value: "open", label: "Open" },
-  { value: "answered", label: "Answered" },
-  { value: "closed", label: "Closed" },
-  { value: "all", label: "All messages" },
-];
-
-const isStatus = (v: string | null): v is SupportStatus => v === "open" || v === "answered" || v === "closed";
+import { SupportInbox } from "./SupportInbox";
 
 /**
  * What "Draft a reply" sends to the agent. Only the message id goes in: the subject and body are
@@ -39,78 +32,19 @@ export const draftRequestLabel = (customerName: string, subject: string) =>
 
 export function SupportPage() {
   useDocumentTitle("Support");
-  const [params, setParams] = useSearchParams();
-  const raw = params.get("status");
-  const filter: SupportStatus | "all" = raw === "all" ? "all" : isStatus(raw) ? raw : "open";
-  const inbox = useQuery({
-    queryKey: ["support", "list", filter],
-    queryFn: () => api.supportMessages(filter === "all" ? null : filter),
-    refetchInterval: 30_000,
-  });
-  const counts = inbox.data?.counts;
-
+  const shell = useOutletContext<ShellContext | undefined>();
   return (
     <section className="page">
-      <PageHeader title="Support">
-        <label className="select">
-          <span className="sr-only">Filter by status</span>
-          <select
-            value={filter}
-            onChange={(e) => setParams(e.target.value === "open" ? {} : { status: e.target.value })}
-          >
-            {FILTERS.map((f) => (
-              <option key={f.value} value={f.value}>
-                {f.label}
-                {counts && f.value !== "all" ? ` (${counts[f.value]})` : ""}
-              </option>
-            ))}
-          </select>
-        </label>
-      </PageHeader>
+      <PageHeader title="Support" />
       <p className="page-lead">
         Messages customers sent in. Open one and ask the assistant for a draft; nothing goes to a customer until you
         approve it, and you can edit the text first.
       </p>
-      {inbox.isPending ? (
-        <Loading />
-      ) : inbox.isError ? (
-        <ErrorState error={inbox.error} onRetry={() => void inbox.refetch()} />
-      ) : inbox.data.items.length === 0 ? (
-        <Empty>{filter === "all" ? "No support messages." : `No ${filter} messages.`}</Empty>
+      {shell?.inboxColumn ? (
+        <p className="state state-empty empty-pane">Pick a message from the inbox on the left to read it.</p>
       ) : (
-        <table className="table">
-          <caption className="sr-only">Support messages, newest first</caption>
-          <thead>
-            <tr>
-              <th scope="col">Subject</th>
-              <th scope="col">From</th>
-              <th scope="col">Received</th>
-              <th scope="col">Status</th>
-            </tr>
-          </thead>
-          <tbody>
-            {inbox.data.items.map((m) => (
-              <tr key={m.id}>
-                <th scope="row" className="wrap">
-                  <Link to={`/support/${encodeURIComponent(m.id)}`}>{m.subject}</Link>
-                </th>
-                <td>
-                  <Link to={`/customers/${encodeURIComponent(m.customer.id)}`}>{m.customer.name}</Link>
-                  <span className="muted block">{m.customer.email}</span>
-                </td>
-                <td className="wrap-date">{formatDateTime(m.receivedAt)}</td>
-                <td>
-                  <StatusBadge status={m.status} />
-                  {m.status === "answered" && m.answeredAt ? (
-                    <span className="muted block">{formatDateTime(m.answeredAt)}</span>
-                  ) : null}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <SupportInbox inline />
       )}
-      {inbox.data?.truncated ? <p className="filter-note">Showing the newest 100 messages.</p> : null}
     </section>
   );
 }
@@ -141,6 +75,13 @@ function SupportMessage({ id }: { id: string }) {
     else if (sawDraft.current) setAsked(false);
   }, [asked, hasDraft]);
   useDocumentTitle(message.data ? `Support: ${message.data.subject}` : "Support message");
+  // What the lookups behind the waiting draft found, read from that run's stored tool results.
+  const draftRunId = message.data?.pendingReplies.find((a) => a.runId)?.runId ?? null;
+  const draftRun = useQuery({
+    queryKey: ["runs", "trace", draftRunId],
+    queryFn: () => api.run(draftRunId!),
+    enabled: draftRunId !== null,
+  });
 
   const refresh = () => {
     void qc.invalidateQueries({ queryKey: ["support"] });
@@ -170,12 +111,42 @@ function SupportMessage({ id }: { id: string }) {
 
   const m = message.data;
   const waiting = m.pendingReplies.length > 0;
+  const facts = lookupFacts(draftRun.data?.events ?? []);
+
+  const firstName = m.customer.name.trim().split(/\s+/)[0] || "The customer";
 
   return (
-    <section className="page">
-      <PageHeader title={m.subject} kicker={<Link to="/support">Support</Link>}>
+    <section className="page convo-page">
+      <header className="page-head">
+        <div>
+          {/* The way back to the list, where the list is not already beside the message. */}
+          {shell?.inboxColumn ? null : (
+            <p className="page-kicker">
+              <Link to="/support">
+                <span aria-hidden="true">←</span> Inbox
+              </Link>
+            </p>
+          )}
+          <h1>{m.subject}</h1>
+          <p className="page-sub">
+            <Link to={`/customers/${encodeURIComponent(m.customer.id)}`}>{m.customer.name}</Link> · {m.customer.email} ·{" "}
+            {formatDateTime(m.receivedAt)}
+          </p>
+          <p className="page-sub">
+            <StatusBadge status={m.status} />{" "}
+            {m.status === "answered" ? (
+              <span>
+                by {m.answeredBy ?? "staff"}, {formatDateTime(m.answeredAt)}
+              </span>
+            ) : m.status === "closed" ? (
+              <span>
+                without a reply, by {m.closedBy ?? "staff"}, {formatDateTime(m.closedAt)}
+              </span>
+            ) : null}
+          </p>
+        </div>
         {m.status === "open" ? (
-          <>
+          <div className="page-actions">
             <button
               type="button"
               className="btn btn-primary"
@@ -191,9 +162,9 @@ function SupportMessage({ id }: { id: string }) {
             <button type="button" className="btn btn-secondary" onClick={() => setConfirmClose(true)}>
               Close without reply
             </button>
-          </>
+          </div>
         ) : null}
-      </PageHeader>
+      </header>
 
       {confirmClose ? (
         <div className="confirm-bar" role="group" aria-label="Close this message">
@@ -219,95 +190,86 @@ function SupportMessage({ id }: { id: string }) {
         </div>
       ) : null}
 
-      <dl className="facts">
-        <div>
-          <dt>From</dt>
-          <dd>
-            <Link to={`/customers/${encodeURIComponent(m.customer.id)}`}>{m.customer.name}</Link>
-            <span className="muted block">{m.customer.email}</span>
-          </dd>
-        </div>
-        <div>
-          <dt>Received</dt>
-          <dd>{formatDateTime(m.receivedAt)}</dd>
-        </div>
-        <div>
-          <dt>Status</dt>
-          <dd>
-            <StatusBadge status={m.status} />
-            {m.status === "answered" ? (
-              <span className="muted block">
-                by {m.answeredBy ?? "staff"}, {formatDateTime(m.answeredAt)}
-              </span>
-            ) : m.status === "closed" ? (
-              <span className="muted block">
-                without a reply, by {m.closedBy ?? "staff"}, {formatDateTime(m.closedAt)}
-              </span>
-            ) : null}
-          </dd>
-        </div>
-      </dl>
+      <div className="convo">
+        <section className="convo-theirs" aria-label="Message">
+          <CustomerText text={m.body} label={`${firstName} wrote (message from the customer)`} />
+        </section>
 
-      <Section title="Message">
-        <CustomerText text={m.body} label="Message from the customer" />
-      </Section>
-
-      {waiting ? (
-        <Section title="Draft waiting for your approval" count={m.pendingReplies.length}>
-          <ul className="approval-list">
-            {m.pendingReplies.map((a) => (
-              <li key={a.id}>
-                <ApprovalCard
-                  actionId={a.id}
-                  tool={a.tool}
-                  summary={a.summary}
-                  details={a.details ?? {}}
-                  decision="pending"
-                  source={a.source}
-                  expiresAt={a.expiresAt}
-                  onSettled={refresh}
-                />
+        {facts.length > 0 ? (
+          <ul className="fact-pills" aria-label="What the assistant's lookups found">
+            {facts.map((f) => (
+              <li key={f.key} className={`pill${f.tone === "neutral" ? "" : ` pill-${f.tone}`}`}>
+                {f.text}
               </li>
             ))}
           </ul>
-        </Section>
-      ) : m.status === "open" && asked ? (
-        <p className="notice notice-info" role="status">
-          Asked the assistant for a draft. Follow it in the panel on the right; the draft will appear there and here.
-        </p>
-      ) : null}
+        ) : null}
 
-      {m.replies.length > 0 ? (
-        <Section title={m.replies.length === 1 ? "Reply sent" : "Replies sent"}>
-          <ul className="notes">
-            {m.replies.map((r) => (
-              <li key={r.id}>
-                <p className="message-meta">
-                  <span>
-                    <strong>{r.subject}</strong>
-                    <span className="muted block">
-                      to {r.to} · sent by {r.sentBy}
-                      {r.pendingActionId ? " (drafted by the assistant)" : ""}
+        {waiting ? (
+          <section className="convo-ours" aria-labelledby="draft-waiting">
+            <h2 className="convo-label" id="draft-waiting">
+              Draft waiting for your approval
+              <span className="section-count">{m.pendingReplies.length}</span>
+            </h2>
+            <ul className="approval-list">
+              {m.pendingReplies.map((a) => (
+                <li key={a.id}>
+                  <ApprovalCard
+                    actionId={a.id}
+                    tool={a.tool}
+                    summary={a.summary}
+                    details={a.details ?? {}}
+                    decision="pending"
+                    onPage
+                    source={a.source}
+                    expiresAt={a.expiresAt}
+                    onSettled={refresh}
+                  />
+                </li>
+              ))}
+            </ul>
+          </section>
+        ) : m.status === "open" && asked ? (
+          <p className="notice notice-info" role="status">
+            Asked the assistant for a draft. Follow it in the panel on the right; the draft will appear there and here.
+          </p>
+        ) : null}
+
+        {m.replies.length > 0 ? (
+          <section className="convo-ours" aria-labelledby="replies-sent">
+            <h2 className="convo-label" id="replies-sent">
+              {m.replies.length === 1 ? "Reply sent" : "Replies sent"}
+            </h2>
+            <ul className="approval-list">
+              {m.replies.map((r) => (
+                <li key={r.id} className="sent-reply">
+                  <p className="message-meta">
+                    <span>
+                      <strong>{r.subject}</strong>
+                      <span className="muted block">
+                        to {r.to} · sent by {r.sentBy}
+                        {r.pendingActionId ? " (drafted by the assistant)" : ""}
+                      </span>
                     </span>
-                  </span>
-                  <span className="muted">{formatDateTime(r.sentAt)}</span>
-                </p>
-                <p className="reply-text">{r.sentBody}</p>
-                {r.edited ? (
-                  <details className="inline-details">
-                    <summary>
-                      <Badge tone="info">Edited before sending</Badge> Show the assistant's draft
-                    </summary>
-                    <p className="reply-text reply-text-draft">{r.draftedBody}</p>
-                  </details>
-                ) : r.pendingActionId ? (
-                  <p className="muted small">Sent as drafted.</p>
-                ) : null}
-              </li>
-            ))}
-          </ul>
-        </Section>
-      ) : null}
+                    <span className="muted">{formatDateTime(r.sentAt)}</span>
+                  </p>
+                  <p className="reply-text">{r.sentBody}</p>
+                  {r.edited ? (
+                    <details className="inline-details">
+                      <summary>
+                        <Badge tone="info">Edited before sending</Badge> Show the assistant's draft
+                      </summary>
+                      <p className="reply-text reply-text-draft">{r.draftedBody}</p>
+                    </details>
+                  ) : r.pendingActionId ? (
+                    <p className="muted small">Sent as drafted.</p>
+                  ) : null}
+                </li>
+              ))}
+            </ul>
+          </section>
+        ) : null}
+      </div>
     </section>
   );
 }

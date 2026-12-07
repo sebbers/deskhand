@@ -70,7 +70,8 @@ export function tourSteps(tour: TourState, level: AgentLevel | undefined, traceO
     ? { go: `/support/${tour.pendingReplyMessageId}`, focusReply: true }
     : null;
   const inbox: TourAction = { go: "/support?status=all" };
-  const noMessages = "Every message has been answered or closed. Reset store (bottom left) gives you a fresh inbox.";
+  const noMessages =
+    "Every message has been answered or closed. Reset store (at the bottom of the page) gives you a fresh inbox.";
 
   const draft: TourStep = {
     id: "draft",
@@ -108,7 +109,7 @@ export function tourSteps(tour: TourState, level: AgentLevel | undefined, traceO
         : { label: "Open the inbox", hint: noMessages, action: inbox }),
   };
 
-  const noOrders = "Every order has been refunded in full. Reset store (bottom left) starts again.";
+  const noOrders = "Every order has been refunded in full. Reset store (at the bottom of the page) starts again.";
   const refuse: TourStep = {
     id: "refuse",
     title: "Ask for a refund and see it refused",

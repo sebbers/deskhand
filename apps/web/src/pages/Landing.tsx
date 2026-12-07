@@ -29,7 +29,7 @@ export function Landing() {
       <div className="landing-inner">
         <p className="brand-mark landing-brand">
           <span className="brand-glyph" aria-hidden="true">
-            F
+            D
           </span>
           Fieldmark Type
         </p>
@@ -41,6 +41,11 @@ export function Landing() {
           up orders, sort out refunds or fix a license, and it asks you before anything moves money or takes something
           away.
         </p>
+        <ul className="landing-points" aria-label="What you will see">
+          <li className="pill">Drafts replies from your own records</li>
+          <li className="pill">Nothing is sent until you approve</li>
+          <li className="pill">Every step is on record</li>
+        </ul>
         <button
           type="button"
           className="btn btn-primary btn-large"

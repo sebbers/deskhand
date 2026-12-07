@@ -225,6 +225,41 @@ describe("ApprovalCard for reply_to_customer", () => {
     expect(screen.getByRole("button", { name: "Send reply" })).toBeEnabled();
   });
 
+  it("the action bar is Send reply, Edit, Decline and the promise; Edit puts the cursor before the signature", async () => {
+    mockFetch(200, {});
+    renderCard();
+    const bar = screen.getByRole("button", { name: "Send reply" }).parentElement!;
+    expect(
+      within(bar)
+        .getAllByRole("button")
+        .map((b) => b.textContent),
+    ).toEqual(["Send reply", "Edit", "Decline"]);
+    expect(bar).toHaveTextContent("Nothing is sent until you approve.");
+    // Who wrote the text is said beside it.
+    expect(screen.getByText(/Written by the assistant/)).toBeInTheDocument();
+
+    await userEvent.click(within(bar).getByRole("button", { name: "Edit" }));
+    const box = screen.getByRole<HTMLTextAreaElement>("textbox", { name: /Reply text/ });
+    expect(box).toHaveFocus();
+    expect(box.selectionStart).toBe(draft.indexOf("\n\nFieldmark Type"));
+    // Edit sends nothing and decides nothing.
+    expect(fetch).not.toHaveBeenCalled();
+    expect(screen.getByTestId("approval-state")).toHaveTextContent("Needs your approval");
+  });
+
+  it("a card that is not a reply has no Edit, and promises that nothing changes", () => {
+    mockFetch(200, {});
+    render(
+      <MemoryRouter>
+        <ApprovalCard {...props} />
+      </MemoryRouter>,
+    );
+    expect(screen.queryByRole("button", { name: "Edit" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Approve" }).parentElement).toHaveTextContent(
+      "Nothing changes until you approve.",
+    );
+  });
+
   it("sends the draft untouched when nothing was edited (no editedText)", async () => {
     const fetchMock = mockFetch(200, { actionId: "act-7", status: "executed", result: { edited: false } });
     renderCard();

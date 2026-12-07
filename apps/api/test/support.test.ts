@@ -210,6 +210,55 @@ describe("draft a reply through a run (D14, D15)", () => {
   });
 });
 
+describe("the inbox list knows a draft is waiting", () => {
+  const waitingIn = async (cookie: string, status = "open") =>
+    (await get(cookie, `/api/support-messages?status=${status}&limit=100`))
+      .json<{ items: (InboxItem & { draftWaiting: boolean })[] }>()
+      .items.filter((x) => x.draftWaiting)
+      .map((x) => x.id);
+
+  it("marks only the message with a pending reply, in the caller's store only (D13), until it is decided", async () => {
+    // Two stores of their own, so no other test's drafts are in either list.
+    const a = await demo(h.app);
+    const b = await demo(h.app);
+    const m = await openMessage(a.cookie, "felix.brandt@example.com");
+    // Every item carries the flag, and nothing is waiting yet in either store.
+    const all = (await get(a.cookie, "/api/support-messages")).json<{ items: Record<string, unknown>[] }>();
+    expect(all.items.every((x) => x.draftWaiting === false)).toBe(true);
+    expect(await waitingIn(b.cookie)).toEqual([]);
+
+    const runId = await startRun(
+      a.cookie,
+      `Draft a reply to support message ${m.id}.`,
+      draftScript(m.id, "Hi Felix,\n\nWe're checking.\n\nFieldmark Type"),
+    );
+    const action = await pendingFor(a.cookie, runId);
+    expect(await waitingIn(a.cookie)).toEqual([m.id]);
+    // Store B has the same seeded message under its own id: its list is untouched.
+    expect(await waitingIn(b.cookie)).toEqual([]);
+
+    // A draft past its expiry is not waiting for anyone.
+    await h.t.db
+      .updateTable("pending_actions")
+      .set({ expires_at: new Date(Date.now() - 60_000) })
+      .where("id", "=", action.id)
+      .where("store_id", "=", a.storeId)
+      .execute();
+    expect(await waitingIn(a.cookie)).toEqual([]);
+    await h.t.db
+      .updateTable("pending_actions")
+      .set({ expires_at: new Date(Date.now() + 3_600_000) })
+      .where("id", "=", action.id)
+      .where("store_id", "=", a.storeId)
+      .execute();
+    expect(await waitingIn(a.cookie)).toEqual([m.id]);
+
+    expect((await post(a.cookie, `/api/actions/${action.id}/decline`)).json()).toMatchObject({ status: "declined" });
+    await finished(a.cookie, runId);
+    expect(await waitingIn(a.cookie)).toEqual([]);
+  });
+});
+
 describe("agent level (D18)", () => {
   it("a new demo store starts at draft_only; the setting is read and changed per store", async () => {
     const fresh = await demo(h.app, "draft_only");

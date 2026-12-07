@@ -1,11 +1,11 @@
 /**
  * App frame: left nav, the page, and the persistent agent panel on the right. Pages reach the
- * panel through the outlet context (`askAgent`), and the sidebar holds the store's agent level
+ * panel through the outlet context (`askAgent`), and the store strip holds the store's agent level
  * (D18).
  */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { NavLink, Outlet, useNavigate } from "react-router";
+import { NavLink, Outlet, useLocation, useNavigate } from "react-router";
 import { AgentPanel, type AgentRequest } from "../agent/AgentPanel";
 import { clearReplyEdits } from "../agent/replyEdits";
 import { CONVERSATION_KEY } from "../agent/useConversation";
@@ -17,12 +17,16 @@ import { useTourLocal } from "../tour/progress";
 import { replyCaret } from "../tour/replyCaret";
 import { tourSteps, type TourStep } from "../tour/steps";
 import { TryIt, TryItButton } from "../tour/TryIt";
+import { useWideInbox } from "../lib/useWideInbox";
+import { SupportInbox } from "./SupportInbox";
 
 /** What pages get from the shell through `useOutletContext`. */
 export interface ShellContext {
   /** Starts an agent run with this request in a new conversation (the Support inbox's "Draft a reply"). */
   /** `display`: what the chat shows for the request when `text` carries only an id. */
   askAgent: (text: string, display?: string) => void;
+  /** The Support inbox is showing as its own column (wide screens): pages need not repeat it. */
+  inboxColumn?: boolean;
 }
 
 const LEVELS: { value: AgentLevel; label: string; help: string }[] = [
@@ -39,13 +43,40 @@ const LEVELS: { value: AgentLevel; label: string; help: string }[] = [
 ];
 
 const NAV = [
-  { to: "/support", label: "Support" },
-  { to: "/orders", label: "Orders" },
-  { to: "/customers", label: "Customers" },
-  { to: "/subscriptions", label: "Subscriptions" },
-  { to: "/approvals", label: "Approvals" },
-  { to: "/runs", label: "Runs" },
-];
+  { to: "/support", label: "Support", icon: "support" },
+  { to: "/orders", label: "Orders", icon: "orders" },
+  { to: "/customers", label: "Customers", icon: "customers" },
+  { to: "/subscriptions", label: "Subscriptions", icon: "subscriptions" },
+  { to: "/approvals", label: "Approvals", icon: "approvals" },
+  { to: "/runs", label: "Runs", icon: "runs" },
+] as const;
+
+/** Rail icons: decoration beside the label, hidden from assistive technology. */
+const ICONS: Record<(typeof NAV)[number]["icon"], string> = {
+  support: "M4 5h16v11H9l-5 4z",
+  orders: "M5 4h14v16l-3.5-2-3.5 2-3.5-2L5 20zM9 9h6M9 13h6",
+  customers: "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 20c1.5-3.5 4.5-5 8-5s6.5 1.500 8 5",
+  subscriptions: "M4 12a8 8 0 0 1 14-5.300L20 9M20 4v5h-5M20 12a8 8 0 0 1-14 5.300L4 15M4 20v-5h5",
+  approvals: "M12 3l8 3v6c0 4.500-3.200 7.800-8 9-4.800-1.200-8-4.500-8-9V6zM8.500 12l2.500 2.500 4.500-5",
+  runs: "M4 6h10M4 12h16M4 18h7M18 4v4M15 16v4",
+};
+
+function NavIcon({ name }: { name: keyof typeof ICONS }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <path d={ICONS[name]} />
+    </svg>
+  );
+}
 
 /**
  * Focuses the draft's text box once a navigation has rendered it, with the cursor where a sentence
@@ -121,6 +152,11 @@ export function Shell({ session }: { session: Session }) {
     setTourLocal({ hidden });
   };
 
+  // The Support inbox stays beside an open message as its own column when there is room for it.
+  const location = useLocation();
+  const wideInbox = useWideInbox();
+  const inboxColumn = wideInbox && /^\/support(\/|$)/.test(location.pathname);
+
   const [agentRequest, setAgentRequest] = useState<AgentRequest | null>(null);
   const askAgent = useCallback((text: string, display?: string) => {
     setAgentRequest((r) => ({ id: (r?.id ?? 0) + 1, text, display }));
@@ -138,7 +174,7 @@ export function Shell({ session }: { session: Session }) {
       try {
         await setLevel.mutateAsync(a.setLevel);
       } catch {
-        return; // shown under Agent level in the sidebar
+        return; // shown beside Agent level in the store strip
       }
       if (resets.current !== startedIn) return;
     }
@@ -180,27 +216,22 @@ export function Shell({ session }: { session: Session }) {
   });
 
   return (
-    <div className="shell">
+    <div className={`shell${inboxColumn ? " has-inbox" : ""}`}>
       <a className="skip-link" href="#main">
         Skip to content
       </a>
-      <nav className="sidebar" aria-label="Main">
-        <div className="brand">
-          <p className="brand-mark">
-            <span className="brand-glyph" aria-hidden="true">
-              F
-            </span>
-            <span>
-              {session.name || "Fieldmark Type"}
-              <span className="brand-sub">Deskhand</span>
-            </span>
-          </p>
-          <p className="store-expiry">demo, expires in {hours}h</p>
-        </div>
+      <nav className="rail" aria-label="Main">
+        <p className="rail-brand">
+          <span className="brand-glyph" aria-hidden="true">
+            D
+          </span>
+          <span className="sr-only">Deskhand</span>
+        </p>
         <ul className="nav">
           {NAV.map((item) => (
             <li key={item.to}>
               <NavLink to={item.to} className={({ isActive }) => `nav-link${isActive ? " is-active" : ""}`}>
+                <NavIcon name={item.icon} />
                 <span>{item.label}</span>
                 {item.to === "/approvals" && pendingCount > 0 ? (
                   <span className="nav-count" aria-label={`${pendingCount} pending`}>
@@ -216,35 +247,55 @@ export function Shell({ session }: { session: Session }) {
             </li>
           ))}
         </ul>
-        {steps && tourLocal.hidden ? (
-          <TryItButton steps={steps} focusOnMount={tourToggled} onShow={() => toggleTour(false)} />
+      </nav>
+      {inboxColumn ? <SupportInbox /> : null}
+      <main id="main" className="main" tabIndex={-1}>
+        {steps && !tourLocal.hidden ? (
+          <TryIt
+            steps={steps}
+            open={tourLocal.open ?? tour.data?.latestRunId == null}
+            onToggle={(open) => setTourLocal({ open })}
+            busy={setLevel.isPending}
+            focusOnMount={tourToggled}
+            onAct={(step) => void actOnStep(step)}
+            onHide={() => toggleTour(true)}
+          />
         ) : null}
-        <div className="sidebar-foot">
-          <div className="agent-level">
-            <label htmlFor="agent-level">Agent level</label>
-            <select
-              id="agent-level"
-              value={level ?? ""}
-              disabled={!settings.data || setLevel.isPending}
-              aria-describedby="agent-level-help"
-              onChange={(e) => setLevel.mutate(e.target.value as AgentLevel)}
-            >
-              {level === undefined ? <option value="">Loading…</option> : null}
-              {LEVELS.map((l) => (
-                <option key={l.value} value={l.value}>
-                  {l.label}
-                </option>
-              ))}
-            </select>
-            <p id="agent-level-help" className="agent-level-help">
-              {LEVELS.find((l) => l.value === level)?.help ?? ""}
+        <Outlet context={{ askAgent, inboxColumn } satisfies ShellContext} />
+      </main>
+      <footer className="store-foot" aria-label="Store">
+        <div className="agent-level">
+          <label htmlFor="agent-level">Agent level</label>
+          <select
+            id="agent-level"
+            value={level ?? ""}
+            disabled={!settings.data || setLevel.isPending}
+            aria-describedby="agent-level-help"
+            onChange={(e) => setLevel.mutate(e.target.value as AgentLevel)}
+          >
+            {level === undefined ? <option value="">Loading…</option> : null}
+            {LEVELS.map((l) => (
+              <option key={l.value} value={l.value}>
+                {l.label}
+              </option>
+            ))}
+          </select>
+          <p id="agent-level-help" className="agent-level-help">
+            {LEVELS.find((l) => l.value === level)?.help ?? ""}
+          </p>
+          {setLevel.isError || settings.isError ? (
+            <p className="form-error" role="alert">
+              {errorMessage(setLevel.error ?? settings.error)}
             </p>
-            {setLevel.isError || settings.isError ? (
-              <p className="form-error" role="alert">
-                {errorMessage(setLevel.error ?? settings.error)}
-              </p>
-            ) : null}
-          </div>
+          ) : null}
+        </div>
+        <div className="store-id">
+          {steps && tourLocal.hidden ? (
+            <TryItButton steps={steps} focusOnMount={tourToggled} onShow={() => toggleTour(false)} />
+          ) : null}
+          <p className="store-expiry">
+            <strong>{session.name || "Fieldmark Type"}</strong> · demo, expires in {hours}h
+          </p>
           {confirmReset ? (
             <div className="reset-confirm" role="group" aria-label="Reset store">
               <p>Replace this store with a fresh copy? Changes and conversations are lost.</p>
@@ -273,24 +324,11 @@ export function Shell({ session }: { session: Session }) {
             </p>
           ) : null}
         </div>
-      </nav>
-      <main id="main" className="main" tabIndex={-1}>
-        {steps && !tourLocal.hidden ? (
-          <TryIt
-            steps={steps}
-            open={tourLocal.open ?? tour.data?.latestRunId == null}
-            onToggle={(open) => setTourLocal({ open })}
-            busy={setLevel.isPending}
-            focusOnMount={tourToggled}
-            onAct={(step) => void actOnStep(step)}
-            onHide={() => toggleTour(true)}
-          />
-        ) : null}
-        <Outlet context={{ askAgent } satisfies ShellContext} />
-      </main>
+      </footer>
       <AgentPanel
         key={panelKey}
         model={session.provider?.model}
+        rehearsal={session.provider?.name === "fake"}
         onUnauthenticated={endSession}
         request={agentRequest}
         agentLevel={level}

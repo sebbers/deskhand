@@ -30,7 +30,7 @@ export function agentLevelMessage(tool: Pick<ToolDef, "name">): string {
     "At draft_only you can use the read tools and draft a reply with reply_to_customer. " +
     "Tell the staff member three things in plain words: what you would have proposed; that nothing was done; and " +
     'that to let you propose it they can set "Agent level" to "Actions with approval" (in the Deskhand admin, ' +
-    "bottom of the left sidebar) and ask again, or do it themselves. Don't retry it, and don't say it was done."
+    "bottom left of the page) and ask again, or do it themselves. Don't retry it, and don't say it was done."
   );
 }
 

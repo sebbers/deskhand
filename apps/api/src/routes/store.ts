@@ -39,6 +39,17 @@ const TOUR_DRAFT_CUSTOMER = "felix.brandt@example.com";
 const TOUR_REFUSE_ORDER = 1042;
 const TOUR_APPROVE_ORDER = 1214;
 
+/**
+ * The message a reply action answers, lower-cased. The model's input may spell the uuid in upper
+ * case (z.uuid() accepts it); the preview's details carry the id as the database has it.
+ */
+function replyMessageId(a: { details: unknown; input: unknown }): string | null {
+  const fromPreview = (a.details as { messageId?: unknown } | null)?.messageId;
+  const fromInput = (a.input as { messageId?: unknown } | null)?.messageId;
+  const id = typeof fromPreview === "string" ? fromPreview : fromInput;
+  return typeof id === "string" ? id.toLowerCase() : null;
+}
+
 const limit = z.coerce.number().int().min(1).max(100).optional();
 const text = z.string().max(200).optional();
 const id = z.object({ id: z.string().max(200) });
@@ -93,11 +104,19 @@ export function storeRoutes(ctx: AppContext) {
         z.object({ customerId: text, status: z.enum(["open", "answered", "closed"]).optional(), limit }),
         request.query,
       );
-      return listSupportInbox(storeCtx(request), {
-        customerId: q.customerId || null,
-        status: q.status ?? null,
-        limit: q.limit ?? 50,
-      });
+      const sctx = storeCtx(request);
+      const [inbox, pending] = await Promise.all([
+        listSupportInbox(sctx, { customerId: q.customerId || null, status: q.status ?? null, limit: q.limit ?? 50 }),
+        // This store's own pending actions (D13): a reply draft still waiting marks its message.
+        listPendingActions(ctx.db, sctx.storeId, { status: "pending" }),
+      ]);
+      const waiting = new Set(
+        pending
+          .filter((a) => a.tool === REPLY_TOOL && a.expiresAt.getTime() > sctx.now.getTime())
+          .map(replyMessageId)
+          .filter((id): id is string => id !== null),
+      );
+      return { ...inbox, items: inbox.items.map((m) => ({ ...m, draftWaiting: waiting.has(m.id.toLowerCase()) })) };
     });
 
     // One message with its status (D16), the replies sent (drafted and sent text, D15) and any
@@ -107,14 +126,7 @@ export function storeRoutes(ctx: AppContext) {
       const sctx = storeCtx(request);
       const message = await getSupportMessage(sctx, p.id);
       const pending = await listPendingActions(ctx.db, sctx.storeId, { status: "pending", order: "desc" });
-      // The model's input may spell the uuid in upper case (z.uuid() accepts it); the preview's
-      // details carry the id as the database has it, so match on that.
-      const answers = (a: (typeof pending)[number]) => {
-        const fromPreview = (a.details as { messageId?: unknown } | null)?.messageId;
-        const fromInput = (a.input as { messageId?: unknown } | null)?.messageId;
-        const id = typeof fromPreview === "string" ? fromPreview : fromInput;
-        return typeof id === "string" && id.toLowerCase() === message.id.toLowerCase();
-      };
+      const answers = (a: (typeof pending)[number]) => replyMessageId(a) === message.id.toLowerCase();
       const pendingReplies = pending
         .filter((a) => a.tool === "reply_to_customer" && answers(a))
         .map((a) => actionView(a, sctx.now))

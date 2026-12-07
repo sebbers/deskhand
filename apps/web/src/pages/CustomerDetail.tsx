@@ -71,7 +71,7 @@ export function CustomerDetailPage() {
                   <th scope="row">
                     <Link to={`/orders/${o.number}`}>#{o.number}</Link>
                   </th>
-                  <td>{formatDate(o.createdAt)}</td>
+                  <td className="nowrap">{formatDate(o.createdAt)}</td>
                   <td className="wrap">{o.products}</td>
                   <td className="num">{formatCents(o.totalCents)}</td>
                   <td className="num">
