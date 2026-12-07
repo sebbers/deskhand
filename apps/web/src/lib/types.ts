@@ -273,6 +273,28 @@ export interface SupportMessageDetail extends SupportMessageItem {
   replies: SupportReply[];
   /** Replies drafted and waiting for approval (D14). */
   pendingReplies: PendingAction[];
+  /** Drafts that were never sent, newest first: declined, closed by a stopped run, or expired. */
+  unsentDrafts?: UnsentDraft[];
+}
+
+export interface UnsentDraft {
+  id: string;
+  runId: string | null;
+  /** "stopped": the run ended (stopped or failed) before anyone decided. */
+  outcome: "declined" | "stopped" | "expired";
+  at: string;
+  draftedBody: string | null;
+}
+
+/** One line of the assistant column's "Earlier conversations". */
+export interface ConversationSummary {
+  id: string;
+  /** Its first request, as staff read it (a draft request names the customer and subject). */
+  title: string;
+  startedAt: string;
+  lastActivityAt: string;
+  runs: number;
+  active: boolean;
 }
 
 /** D18 */

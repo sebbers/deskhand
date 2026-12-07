@@ -7,7 +7,11 @@
  * ("All steps" unfolds it). It scrolls with the page and is never pinned over it. Hide puts it away behind a "Try it" button in the store strip
  * (TryItButton), which brings it back.
  */
+import { WithResetLink } from "../components/AgentLevelLink";
 import { useEffect, useRef } from "react";
+import { Link } from "react-router";
+import { ABOUT_PATH } from "../components/TourPlayer";
+import { TOUR_VIDEO_LABEL } from "../lib/config";
 import { doneCount, nextStep, type TourStep } from "./steps";
 
 export function TryIt({
@@ -18,6 +22,7 @@ export function TryIt({
   onAct,
   onToggle,
   onHide,
+  onWatchTour,
 }: {
   steps: TourStep[];
   /** All steps listed, or only the next one. */
@@ -29,6 +34,8 @@ export function TryIt({
   onAct: (step: TourStep) => void;
   onToggle: (open: boolean) => void;
   onHide: () => void;
+  /** Opens the tour video over the app; absent when there is no video to play in place. */
+  onWatchTour?: () => void;
 }) {
   const headingRef = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
@@ -64,9 +71,11 @@ export function TryIt({
       </header>
       {open || !next ? (
         <p className="tryit-lead">
-          {next
-            ? "Five things to try, about a minute in all. Any order works."
-            : "That is the whole loop: the assistant drafts and proposes, a person decides, and everything is on record."}
+          {next ? (
+            "Five things to try, about a minute in all. Any order works."
+          ) : (
+            <WithResetLink text="That is the whole loop: the assistant drafts and proposes, a person decides, and everything is on record. To go through it again from the start, use Reset store." />
+          )}
         </p>
       ) : null}
       <ol className="tryit-steps" id="tryit-steps">
@@ -88,7 +97,8 @@ export function TryIt({
                 {/* The hint is always there for a screen reader; sighted visitors see the next step's. */}
                 {step.hint ? (
                   <p id={hintId} className={step === next ? "tryit-hint" : "sr-only"}>
-                    {step.hint}
+                    {/* Only the next step's hint is on screen, so only it gets a link to press. */}
+                    {step === next ? <WithResetLink text={step.hint} /> : step.hint}
                   </p>
                 ) : null}
               </div>
@@ -105,6 +115,19 @@ export function TryIt({
           );
         })}
       </ol>
+      {/* Where a first-time visitor looks: the tour, and the way back to the first screen. */}
+      <p className="tryit-more">
+        Rather watch first?{" "}
+        {onWatchTour ? (
+          <>
+            <button type="button" className="link-btn" aria-haspopup="dialog" onClick={onWatchTour}>
+              {TOUR_VIDEO_LABEL}
+            </button>{" "}
+            ·{" "}
+          </>
+        ) : null}
+        <Link to={ABOUT_PATH}>About this demo</Link>
+      </p>
     </section>
   );
 }

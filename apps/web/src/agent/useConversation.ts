@@ -72,6 +72,11 @@ export interface Conversation {
   startFresh: (text: string, display?: string) => Promise<FreshStart>;
   stop: () => Promise<void>;
   newConversation: () => void;
+  /**
+   * Shows an earlier conversation of this store in place of the open one, to read or to carry on
+   * (the next message continues it). False while a run is in progress: nothing changes then.
+   */
+  openConversation: (id: string) => boolean;
   markDecided: (actionId: string, decision: "approved" | "declined", ok: boolean | null) => void;
 }
 
@@ -176,20 +181,20 @@ export function useConversation(opts: { onUnauthenticated?: () => void } = {}): 
     [applyEvents, handleError, queryClient],
   );
 
-  // Restore the conversation kept in sessionStorage: replay each run's trace, then follow the
-  // run still in progress from its last seq.
-  useEffect(() => {
-    const id = stateRef.current.conversationId;
-    if (!id) return;
-    let cancelled = false;
-    setRestoring(true);
-    (async () => {
+  // Shows a stored conversation: replay each run's trace, then follow the run still in progress
+  // from its last seq. Used on mount (the one kept in sessionStorage) and by openConversation.
+  const loadToken = useRef(0);
+  const load = useCallback(
+    async (id: string) => {
+      const token = ++loadToken.current;
+      const stale = () => token !== loadToken.current;
+      setRestoring(true);
       try {
         const convo = await api.conversation(id);
-        if (cancelled) return;
+        if (stale()) return;
         const runs = [...convo.runs].sort((a, b) => a.startedAt.localeCompare(b.startedAt));
         const traces = await Promise.all(runs.map((r) => api.run(r.id).catch(() => null)));
-        if (cancelled) return;
+        if (stale()) return;
         dispatch({ type: "reset", conversationId: id });
         runs.forEach((r, i) => {
           const trace = traces[i];
@@ -209,19 +214,25 @@ export function useConversation(opts: { onUnauthenticated?: () => void } = {}): 
         const active = runs[activeIndex];
         if (active) connect(active.id, maxSeq(traces[activeIndex]?.events ?? []));
       } catch (err) {
-        if (cancelled) return;
+        if (stale()) return;
         handleError(err);
         writeStoredId(null);
         dispatch({ type: "reset" });
       } finally {
-        if (!cancelled) setRestoring(false);
+        if (!stale()) setRestoring(false);
       }
-    })();
+    },
+    [applyEvents, connect, handleError],
+  );
+
+  useEffect(() => {
+    const id = stateRef.current.conversationId;
+    if (id) void load(id);
     return () => {
-      cancelled = true;
+      loadToken.current += 1;
       disconnect();
     };
-    // Mount only: later conversations are started by send().
+    // Mount only: later conversations are started by send() or opened by openConversation().
   }, []);
 
   useEffect(() => () => disconnect(), [disconnect]);
@@ -267,6 +278,8 @@ export function useConversation(opts: { onUnauthenticated?: () => void } = {}): 
         return { started: false, reason: "failed", message: startErrorMessage(err) };
       }
       // The run exists: only now leave the conversation that was open.
+      loadToken.current += 1;
+      setRestoring(false);
       disconnect();
       writeStoredId(created.conversationId);
       const localKey = `${Date.now()}-fresh`;
@@ -292,15 +305,30 @@ export function useConversation(opts: { onUnauthenticated?: () => void } = {}): 
   }, [handleError]);
 
   const newConversation = useCallback(() => {
+    loadToken.current += 1;
+    setRestoring(false);
     disconnect();
     writeStoredId(null);
     dispatch({ type: "reset" });
   }, [disconnect]);
+
+  const openConversation = useCallback(
+    (id: string) => {
+      const s = stateRef.current;
+      if (s.activeRunId || s.starting) return false;
+      if (s.conversationId === id) return true;
+      disconnect();
+      writeStoredId(id);
+      void load(id);
+      return true;
+    },
+    [disconnect, load],
+  );
 
   /** An approval card got an answer from the approvals API; approval_resolved confirms it later. */
   const markDecided = useCallback((actionId: string, decision: "approved" | "declined", ok: boolean | null) => {
     dispatch({ type: "approval_decided", actionId, decision, ok });
   }, []);
 
-  return { state, restoring, send, startFresh, stop, newConversation, markDecided };
+  return { state, restoring, send, startFresh, stop, newConversation, openConversation, markDecided };
 }

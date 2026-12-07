@@ -126,7 +126,8 @@ describe("Shell layout", () => {
       within(rail)
         .getAllByRole("link")
         .map((a) => a.getAttribute("href")),
-    ).toEqual(["/support", "/orders", "/customers", "/subscriptions", "/approvals", "/runs"]);
+      // The brand mark first (back to the first screen), then the six sections.
+    ).toEqual(["/about", "/support", "/orders", "/customers", "/subscriptions", "/approvals", "/runs"]);
     // Icons are decoration: each link is named by its label.
     expect(within(rail).getByRole("link", { name: /^Orders/ })).toHaveAttribute("aria-current", "page");
     expect(rail.querySelectorAll("svg[aria-hidden='true']")).toHaveLength(6);

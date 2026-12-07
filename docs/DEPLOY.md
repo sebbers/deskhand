@@ -151,22 +151,32 @@ Neon's free plan has a hard storage cap (check the current figure). What bounds 
 - Visitors land on Support with a "Try it" checklist of five steps (draft, send, a refused
   refund, an approved refund, the run trace). It is shown for demo stores only, ticks from what
   the store records, and every step works on the scripted replies.
-- The landing page has a "Watch the tour (1:45, no sound)" button under "Start a demo store". It
-  plays `apps/web/public/tour.webm` in place (VP9 WebM, about 2.4 MB, silent with captions,
-  recorded in rehearsal mode); nothing is fetched until a visitor opens it and presses play. The
+- The landing page always shows the tour player under "Start a demo store", captioned "The tour
+  (1:45, no sound)"; there is no button to open or close it. It plays `apps/web/public/tour.webm`
+  in place (VP9 WebM, about 2.4 MB, silent with captions, recorded in rehearsal mode). Only the
+  42 KB still is fetched, and only once the player is near the screen; the video is fetched when a
+  visitor presses play. The
   file ships in the image through the web build and is served by the app at `/tour.webm`, with
   byte ranges (Safari needs them to play, every browser to seek) and an hour's cache. To replace
   the video, replace that file and redeploy. To point elsewhere, change `TOUR_VIDEO_ADDRESS` in
   `apps/web/src/lib/config.ts` or build with `VITE_TOUR_VIDEO_URL`: a path on the same origin is
   played in place, an https address becomes a link that opens in a new tab (the page's content
   security policy allows media from its own origin only), and empty shows nothing.
+- A visitor who already has a store can see the landing page again at `/about` (the brand mark in
+  the rail and "About this demo" in the strip under the page go there). Its button reads "Back to
+  your demo store" and creates nothing. "Watch the tour" in that strip and in the checklist plays
+  the same video in a dialog over the app. Nothing is shown under the video, there or on the
+  landing page: no note and no link to the file. Before play the player shows a still from the video
+  (`apps/web/public/tour-poster.webp`, 42 KB); if the video is re-recorded, replace the still too.
+  A browser that had a store and has none now (it expired) is told so on the landing page; that
+  is one flag in the browser's local storage.
 - If the machine stops while a run is waiting for an approval, that run ends as "interrupted" on
   the next start, and its approval card reads "Expired". Fly counts an open connection (the run's event stream) as activity, so this
   should need a closed tab; it was not observed on Fly.
 
 ## Resetting the demo
 
-- One visitor's store: "Reset store" in the strip at the bottom of the page.
+- One visitor's store: "Reset store" in the store strip.
 - Everything: every store expires within 24 hours on its own. To clear it now, empty the
   database in the Neon console (reset the branch, or drop and recreate the database) and run
   `fly deploy --ha=false` again so the release command recreates the schema. There is no admin

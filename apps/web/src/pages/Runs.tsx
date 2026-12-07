@@ -24,7 +24,7 @@ export function RunsPage() {
       ) : runs.isError ? (
         <ErrorState error={runs.error} onRetry={() => void runs.refetch()} />
       ) : runs.data.items.length === 0 ? (
-        <Empty>No runs yet. Ask the assistant something in the panel on the right.</Empty>
+        <Empty>No runs yet. Ask the assistant something in its panel.</Empty>
       ) : (
         <table className="table">
           <caption className="sr-only">Agent runs, newest first</caption>

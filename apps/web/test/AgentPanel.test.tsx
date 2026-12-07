@@ -403,7 +403,10 @@ describe("AgentPanel", () => {
     for (const p of SUGGESTED_PROMPTS.draft_only) expect(screen.getByRole("button", { name: p })).toBeInTheDocument();
     expect(SUGGESTED_PROMPTS.draft_only.join(" ")).not.toMatch(/\b(refund|cancel|give him)\b/i);
     expect(screen.queryByRole("button", { name: /Refund order 1042/ })).toBeNull();
-    expect(screen.getByText(/set Agent level, at the bottom left, to Actions with approval/)).toBeInTheDocument();
+    // The setting is named and linked, never placed on the screen (it is elsewhere on a phone).
+    const lead = screen.getByText(/To let it propose refunds and other changes/);
+    expect(lead).toHaveTextContent("set Agent level (go to the setting) to Actions with approval.");
+    expect(lead).not.toHaveTextContent(/bottom|left|right/i);
 
     await userEvent.click(screen.getByRole("button", { name: /Order 1208/ }));
     await waitFor(() => expect(FakeEventSource.instances).toHaveLength(1));
@@ -425,7 +428,15 @@ describe("AgentPanel", () => {
     const hint = screen.getByText(/refund payment is off at this store's agent level/);
     expect(hint.closest("details")).toBeNull();
     expect(hint.closest("p")).toHaveTextContent("Nothing was changed.");
-    expect(hint.closest("p")).toHaveTextContent("set Agent level, at the bottom left, to Actions with approval");
+    expect(hint.closest("p")).toHaveTextContent("set Agent level (go to the setting) to Actions with approval");
+    expect(hint.closest("p")).not.toHaveTextContent(/bottom|left|right/i);
+    // Pressing the mention takes the keyboard to the control, wherever it is at this width.
+    const control = document.createElement("select");
+    control.id = "agent-level";
+    document.body.append(control);
+    await userEvent.click(within(hint.closest("p")!).getByRole("button", { name: /Agent level/ }));
+    expect(control).toHaveFocus();
+    control.remove();
   });
 
   it("is titled in plain words, and a step is a plain line with the tool's name and timing under it", async () => {

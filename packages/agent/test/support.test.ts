@@ -28,6 +28,7 @@ import {
   type FakeTurn,
   type RunResult,
 } from "../src/index.js";
+import { agentLevelMessage } from "../src/level.js";
 
 const AS_OF = "2026-11-20";
 const NOW = new Date(`${AS_OF}T15:00:00Z`);
@@ -553,5 +554,16 @@ describe("an approver's edit the tool rejects (D15)", () => {
       decideAction(t.db, { storeId, actionId, decision: "approved", decidedBy: "staff", tools: catalog, now: NOW }),
     ).rejects.toMatchObject({ code: "conflict" });
     expect(await outbox(storeId)).toHaveLength(emailsBefore);
+  });
+});
+
+describe("what the model is told about the Agent level setting", () => {
+  it("names the setting and never a place on the screen (the control is elsewhere on a phone)", () => {
+    const refusal = agentLevelMessage({ name: "refund_payment" });
+    for (const text of [SYSTEM_PROMPT, refusal]) {
+      expect(text).toMatch(/"Agent level" setting to "Actions with approval"/);
+      expect(text).not.toMatch(/bottom left|bottom of|left of the page|right of the page|top of the page|sidebar/i);
+    }
+    expect(SYSTEM_PROMPT).toContain("Never say where on the screen that setting is.");
   });
 });

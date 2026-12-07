@@ -1,6 +1,7 @@
 /** Thin fetch wrapper for docs/API.md. Errors become ApiError with a readable message. */
 import type {
   Conversation,
+  ConversationSummary,
   CustomerDetail,
   CustomerListItem,
   DecideResponse,
@@ -129,6 +130,7 @@ export const api = {
   runs: (p: { conversationId?: string | null; limit?: number } = {}) =>
     request<{ items: RunSummary[] }>("GET", `/api/runs${qs({ conversationId: p.conversationId, limit: p.limit })}`),
   conversation: (id: string) => request<Conversation>("GET", `/api/conversations/${enc(id)}`),
+  conversations: () => request<{ items: ConversationSummary[] }>("GET", "/api/conversations"),
 
   actions: (status?: "pending") => request<{ items: PendingAction[] }>("GET", `/api/actions${qs({ status })}`),
   /** D15: `editedText` replaces the drafted text of a reply; omitted, the stored input is executed as is. */

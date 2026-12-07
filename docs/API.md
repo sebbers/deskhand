@@ -25,7 +25,7 @@ Every route below needs the cookie and is scoped to its store.
 - `GET /api/subscriptions?status=` → `{ items: [...] }`
 - `GET /api/licenses/:idOrKey` → getLicense service shape
 - `GET /api/support-messages?customerId=&status=open|answered|closed&limit=50` → `{ items: [{ id, customer: { id, name, email }, subject, body, receivedAt, status, answeredBy, answeredAt, closedBy, closedAt }], counts: { open, answered, closed }, truncated }` newest first, max 100 (D16). `counts` ignores the `status` filter.
-- `GET /api/support-messages/:id` → the same message shape plus `replies: [{ id, to, subject, draftedBody, sentBody, edited, sentBy, sentAt, pendingActionId }]` (D15) and `pendingReplies`: the pending `reply_to_customer` actions for this message, in the `GET /api/actions` item shape.
+- `GET /api/support-messages/:id` → the same message shape plus `replies: [{ id, to, subject, draftedBody, sentBody, edited, sentBy, sentAt, pendingActionId }]` (D15) and `pendingReplies`: the pending `reply_to_customer` actions for this message, in the `GET /api/actions` item shape. Also `unsentDrafts: [{ id, runId, outcome, at, draftedBody }]`, newest first, at most 5: drafts for this message that were never sent. `outcome` is `declined` (a person declined), `stopped` (the run ended before anyone decided) or `expired`. They are never listed in `replies`.
 - `POST /api/support-messages/:id/close` → `{ messageId, status: "closed", closedBy, closedAt }`. Closes an open message without a reply; nothing is sent. 400 `invalid` if it is already answered or closed. Idempotent per message (D3).
 
 Customer-written fields are returned as plain strings here (the UI renders them as text, never HTML).
@@ -60,6 +60,10 @@ run's messages.
   - `requestLabel`: for a request that carries only an id (`Draft a reply to support message <uuid>`), a title a person can read (`Draft a reply to Felix Brandt: “Charged twice?”`), else null. It holds customer-written text and is for staff pages only: `request`, which is what the model was given, is unchanged (D6).
 - `GET /api/runs?conversationId=&limit=20` → `{ items: [run summary + first user message] }` newest first.
 - `POST /api/runs/:runId/stop` → 202. Aborts; a pending approval is declined, with an `approval_resolved` event so its card stops asking. That event carries `reason: "run_stopped"`; a run cut off by a server restart closes its approvals with `reason: "run_interrupted"` (`"run_failed"` for a crash). The stored action status is `declined` in all three; pages word it from the reason ("Run stopped", "Run interrupted"), and "Expired" is kept for an approval window that ran out.
+- `GET /api/conversations?limit=10` → `{ items: [{ id, title, startedAt, lastActivityAt, runs, active }] }`: this
+  store's recent conversations (D13), latest activity first. `title` is the first request as staff read it (a draft
+  request is named by customer and subject); `active` means a run in it is running or waiting for approval. The
+  assistant column's "Earlier conversations" lists these; opening one loads it with the next route.
 - `GET /api/conversations/:id` → `{ id, runs: [run summary], messages: [{ role, text, runId }] }`: the chat transcript for reloading the page (text only; tool calls are in each run's trace).
 
 ## Approvals (D4, D14, D15)

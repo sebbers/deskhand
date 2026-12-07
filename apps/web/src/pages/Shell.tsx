@@ -3,13 +3,16 @@
  * panel through the outlet context (`askAgent`), and the store strip holds the store's agent level
  * (D18).
  */
+import { AGENT_LEVEL_ID, RESET_STORE_ID } from "../components/AgentLevelLink";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { NavLink, Outlet, useLocation, useNavigate } from "react-router";
+import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router";
 import { AgentPanel, type AgentRequest } from "../agent/AgentPanel";
 import { clearReplyEdits } from "../agent/replyEdits";
 import { CONVERSATION_KEY } from "../agent/useConversation";
+import { ABOUT_PATH, TourDialog } from "../components/TourPlayer";
 import { api, errorMessage } from "../lib/api";
+import { isSameOriginPath, TOUR_VIDEO_LABEL, TOUR_VIDEO_URL } from "../lib/config";
 import { hoursUntil } from "../lib/format";
 import { SESSION_KEY, useEndSession } from "../lib/session";
 import type { AgentLevel, Session, Settings } from "../lib/types";
@@ -17,6 +20,7 @@ import { useTourLocal } from "../tour/progress";
 import { replyCaret } from "../tour/replyCaret";
 import { tourSteps, type TourStep } from "../tour/steps";
 import { TryIt, TryItButton } from "../tour/TryIt";
+import { useStacked } from "../lib/useStacked";
 import { useWideInbox } from "../lib/useWideInbox";
 import { SupportInbox } from "./SupportInbox";
 
@@ -101,8 +105,11 @@ function useNow(intervalMs: number) {
   return now;
 }
 
-export function Shell({ session }: { session: Session }) {
+/** `tourUrl` is the build's setting (lib/config.ts); tests pass their own. */
+export function Shell({ session, tourUrl = TOUR_VIDEO_URL }: { session: Session; tourUrl?: string }) {
   const qc = useQueryClient();
+  const [tourOpen, setTourOpen] = useState(false);
+  const tourPlayable = !!tourUrl && isSameOriginPath(tourUrl);
   const endSession = useEndSession();
   const now = useNow(60_000);
   // The ticking clock can be up to a minute old. A store made since then (Reset store) would read
@@ -155,6 +162,7 @@ export function Shell({ session }: { session: Session }) {
   // The Support inbox stays beside an open message as its own column when there is room for it.
   const location = useLocation();
   const wideInbox = useWideInbox();
+  const stacked = useStacked();
   const inboxColumn = wideInbox && /^\/support(\/|$)/.test(location.pathname);
 
   const [agentRequest, setAgentRequest] = useState<AgentRequest | null>(null);
@@ -221,12 +229,13 @@ export function Shell({ session }: { session: Session }) {
         Skip to content
       </a>
       <nav className="rail" aria-label="Main">
-        <p className="rail-brand">
+        {/* The brand mark is the way back to the first screen (what this is, and the tour). */}
+        <Link className="rail-brand" to={ABOUT_PATH} title="About this demo">
           <span className="brand-glyph" aria-hidden="true">
             D
           </span>
-          <span className="sr-only">Deskhand</span>
-        </p>
+          <span className="sr-only">Deskhand: about this demo (the start page)</span>
+        </Link>
         <ul className="nav">
           {NAV.map((item) => (
             <li key={item.to}>
@@ -250,6 +259,12 @@ export function Shell({ session }: { session: Session }) {
       </nav>
       {inboxColumn ? <SupportInbox /> : null}
       <main id="main" className="main" tabIndex={-1}>
+        {/* Stacked layout: the strip that brings a hidden checklist back is below the whole page. */}
+        {steps && tourLocal.hidden && stacked ? (
+          <p className="tryit-show-top">
+            <TryItButton steps={steps} focusOnMount={tourToggled} onShow={() => toggleTour(false)} />
+          </p>
+        ) : null}
         {steps && !tourLocal.hidden ? (
           <TryIt
             steps={steps}
@@ -259,15 +274,16 @@ export function Shell({ session }: { session: Session }) {
             focusOnMount={tourToggled}
             onAct={(step) => void actOnStep(step)}
             onHide={() => toggleTour(true)}
+            onWatchTour={tourPlayable ? () => setTourOpen(true) : undefined}
           />
         ) : null}
         <Outlet context={{ askAgent, inboxColumn } satisfies ShellContext} />
       </main>
       <footer className="store-foot" aria-label="Store">
         <div className="agent-level">
-          <label htmlFor="agent-level">Agent level</label>
+          <label htmlFor={AGENT_LEVEL_ID}>Agent level</label>
           <select
-            id="agent-level"
+            id={AGENT_LEVEL_ID}
             value={level ?? ""}
             disabled={!settings.data || setLevel.isPending}
             aria-describedby="agent-level-help"
@@ -291,11 +307,29 @@ export function Shell({ session }: { session: Session }) {
         </div>
         <div className="store-id">
           {steps && tourLocal.hidden ? (
-            <TryItButton steps={steps} focusOnMount={tourToggled} onShow={() => toggleTour(false)} />
+            <TryItButton steps={steps} focusOnMount={tourToggled && !stacked} onShow={() => toggleTour(false)} />
           ) : null}
           <p className="store-expiry">
             <strong>{session.name || "Fieldmark Type"}</strong> · demo, expires in {hours}h
           </p>
+          <Link className="store-link" to={ABOUT_PATH}>
+            About this demo
+          </Link>
+          {tourPlayable ? (
+            <button
+              type="button"
+              className="link-btn store-link"
+              aria-haspopup="dialog"
+              onClick={() => setTourOpen(true)}
+            >
+              {TOUR_VIDEO_LABEL}
+            </button>
+          ) : tourUrl ? (
+            <a className="store-link" href={tourUrl} target="_blank" rel="noreferrer noopener">
+              {TOUR_VIDEO_LABEL}
+              <span className="sr-only"> (opens in a new tab)</span>
+            </a>
+          ) : null}
           {confirmReset ? (
             <div className="reset-confirm" role="group" aria-label="Reset store">
               <p>Replace this store with a fresh copy? Changes and conversations are lost.</p>
@@ -314,7 +348,12 @@ export function Shell({ session }: { session: Session }) {
               </div>
             </div>
           ) : (
-            <button type="button" className="btn btn-ghost btn-small" onClick={() => setConfirmReset(true)}>
+            <button
+              type="button"
+              id={RESET_STORE_ID}
+              className="btn btn-ghost btn-small"
+              onClick={() => setConfirmReset(true)}
+            >
               Reset store
             </button>
           )}
@@ -325,6 +364,8 @@ export function Shell({ session }: { session: Session }) {
           ) : null}
         </div>
       </footer>
+      {/* Over the app, not in place of it: the run and any waiting card stay as they are. */}
+      {tourOpen && tourPlayable ? <TourDialog url={tourUrl} onClose={() => setTourOpen(false)} /> : null}
       <AgentPanel
         key={panelKey}
         model={session.provider?.model}

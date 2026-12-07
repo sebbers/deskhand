@@ -177,7 +177,11 @@ describe("SupportMessagePage", () => {
     );
     // The request carries the id only: no customer-written text in the staff channel.
     expect(draftRequest(ID)).not.toMatch(/Refund|Ignore/);
-    expect(screen.getByRole("status")).toHaveTextContent("Asked the assistant for a draft");
+    // Said on the page, where the draft will appear, and the button cannot be pressed twice.
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "The assistant is reading the message and looking things up… The draft will appear here for you to edit and send.",
+    );
+    expect(screen.getByRole("button", { name: "Draft a reply" })).toBeDisabled();
   });
 
   it("shows a pending draft as an approval card with an editable box, and no second Draft button press", async () => {

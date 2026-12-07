@@ -602,10 +602,11 @@ export async function getPendingAction(db: Database, storeId: string, actionId: 
 export async function listPendingActions(
   db: Database,
   storeId: string,
-  opts: { status?: PendingActionStatus; runId?: string; limit?: number; order?: "asc" | "desc" } = {},
+  opts: { status?: PendingActionStatus; runId?: string; tool?: string; limit?: number; order?: "asc" | "desc" } = {},
 ): Promise<PendingAction[]> {
   let q = db.selectFrom("pending_actions").select(ACTION_COLUMNS).where("store_id", "=", storeId);
   if (opts.status) q = q.where("status", "=", opts.status);
+  if (opts.tool) q = q.where("tool", "=", opts.tool);
   if (opts.limit) q = q.limit(opts.limit);
   if (opts.runId) q = q.where("run_id", "=", opts.runId);
   const rows = await q.orderBy("created_at", opts.order ?? "asc").execute();

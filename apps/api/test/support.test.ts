@@ -492,7 +492,9 @@ describe("rehearsal mode (no key, no model)", () => {
     const closing = refundRun.events.filter((e) => e.type === "assistant_text").at(-1)?.text;
     expect(closing).toContain("Nothing was refunded");
     // The refusal is a hint to staff: which control, and which value.
-    expect(closing).toMatch(/set Agent level .* to "Actions with approval"/);
+    expect(closing).toMatch(/change the Agent level setting to "Actions with approval"/);
+    // The script never says where on the screen the setting is: that depends on the width.
+    expect(closing).not.toMatch(/bottom|left of|right of|top of the/i);
   });
 
   it("a draft_only suggestion that names the customer finds their open message and drafts the reply", async () => {
@@ -680,7 +682,7 @@ describe("rehearsal mode covers every suggested prompt", () => {
     const fresh = await demo(h.app, "draft_only");
     for (const [prompt] of actions) {
       const text = lastText(await finished(fresh.cookie, await start(fresh.cookie, prompt)));
-      expect(text, prompt).toMatch(/set Agent level .* to "Actions with approval"/);
+      expect(text, prompt).toMatch(/change the Agent level setting to "Actions with approval"/);
     }
     for (const prompt of lookups) {
       const text = lastText(await finished(fresh.cookie, await start(fresh.cookie, prompt)));
@@ -933,5 +935,130 @@ describe("the demo's Try it checklist (GET /api/tour)", () => {
     await h.t.db.updateTable("stores").set({ is_demo: false }).where("id", "=", other.storeId).execute();
     expect((await get(other.cookie, "/api/tour")).statusCode).toBe(404);
     expect((await get(other.cookie, "/api/session")).json<{ isDemo: boolean }>().isDemo).toBe(false);
+  });
+});
+
+describe("a draft that was never sent stays on its message", () => {
+  interface Unsent {
+    id: string;
+    runId: string;
+    outcome: string;
+    at: string;
+    draftedBody: string | null;
+  }
+  const unsentOf = async (cookie: string, id: string) =>
+    (await get(cookie, `/api/support-messages/${id}`)).json<MessageView & { unsentDrafts: Unsent[] }>();
+
+  it("declined, stopped and sent are told apart; nothing unsent is listed as a reply; another store sees none (D13)", async () => {
+    const s = await demo(h.app);
+    const m = await openMessage(s.cookie, "felix.brandt@example.com");
+    expect((await unsentOf(s.cookie, m.id)).unsentDrafts).toEqual([]);
+
+    // 1. Declined by a person.
+    const run1 = await startRun(s.cookie, `Draft a reply to support message ${m.id}.`, draftScript(m.id, "First try."));
+    const first = await pendingFor(s.cookie, run1);
+    expect((await post(s.cookie, `/api/actions/${first.id}/decline`)).statusCode).toBe(200);
+    await finished(s.cookie, run1);
+    let view = await unsentOf(s.cookie, m.id);
+    expect(view.unsentDrafts.map((u) => [u.id, u.runId, u.outcome, u.draftedBody])).toEqual([
+      [first.id, run1, "declined", "First try."],
+    ]);
+    expect(Number.isNaN(Date.parse(view.unsentDrafts[0]!.at))).toBe(false);
+    // Still open, nothing sent, and a new draft can be asked for.
+    expect([view.status, view.replies, view.pendingReplies]).toEqual(["open", [], []]);
+
+    // 2. The run is stopped while its draft waits: closed by the system, not by a person.
+    const run2 = await startRun(
+      s.cookie,
+      `Draft a reply to support message ${m.id}.`,
+      draftScript(m.id, "Second try."),
+    );
+    const second = await pendingFor(s.cookie, run2);
+    expect((await post(s.cookie, `/api/runs/${run2}/stop`)).statusCode).toBe(202);
+    await finished(s.cookie, run2);
+    view = await unsentOf(s.cookie, m.id);
+    // Newest first.
+    expect(view.unsentDrafts.map((u) => [u.id, u.outcome, u.draftedBody])).toEqual([
+      [second.id, "stopped", "Second try."],
+      [first.id, "declined", "First try."],
+    ]);
+    expect([view.status, view.replies, view.pendingReplies]).toEqual(["open", [], []]);
+
+    // 3. A third draft is approved: it is a reply, and never appears among the unsent ones.
+    const run3 = await startRun(s.cookie, `Draft a reply to support message ${m.id}.`, draftScript(m.id, "Third try."));
+    const third = await pendingFor(s.cookie, run3);
+    expect((await post(s.cookie, `/api/actions/${third.id}/approve`)).statusCode).toBe(200);
+    await finished(s.cookie, run3);
+    view = await unsentOf(s.cookie, m.id);
+    expect(view.status).toBe("answered");
+    expect(view.replies.map((r) => r.sentBody)).toEqual(["Third try."]);
+    expect(view.unsentDrafts.map((u) => u.outcome)).toEqual(["stopped", "declined"]);
+    expect((await outbox(s.storeId)).map((e) => e.body)).toEqual(["Third try."]);
+
+    // Another store's copy of the same customer's message knows nothing of these.
+    const other = await openMessage(a.cookie, "felix.brandt@example.com").catch(() => null);
+    if (other) expect((await unsentOf(a.cookie, other.id)).unsentDrafts.map((u) => u.id)).not.toContain(first.id);
+    expect((await get(a.cookie, `/api/support-messages/${m.id}`)).statusCode).toBe(404);
+  });
+});
+
+describe("earlier conversations (GET /api/conversations)", () => {
+  interface Summary {
+    id: string;
+    title: string;
+    startedAt: string;
+    lastActivityAt: string;
+    runs: number;
+    active: boolean;
+  }
+  const list = async (cookie: string, q = "") =>
+    (await get(cookie, `/api/conversations${q}`)).json<{ items: Summary[] }>().items;
+  const ask = async (cookie: string, text: string, conversationId: string | null) => {
+    h.scripts.push([{ text: `Answer to: ${text}` }]);
+    const res = await post(cookie, "/api/runs", { message: text, conversationId });
+    expect(res.statusCode).toBe(202);
+    const { runId, conversationId: id } = res.json<{ runId: string; conversationId: string }>();
+    await finished(cookie, runId);
+    return id;
+  };
+
+  it("lists this store's conversations by latest activity, named by their first request, and only this store's (D13)", async () => {
+    const s = await demo(h.app);
+    const t = await demo(h.app);
+    expect(await list(s.cookie)).toEqual([]);
+
+    const one = await ask(s.cookie, "Order 1208, what does the customer want?", null);
+    const two = await ask(s.cookie, "Which plan is Owen Castellanos on?", null);
+    expect((await list(s.cookie)).map((c) => [c.id, c.title, c.runs, c.active])).toEqual([
+      [two, "Which plan is Owen Castellanos on?", 1, false],
+      [one, "Order 1208, what does the customer want?", 1, false],
+    ]);
+
+    // Carrying the first one on moves it to the top; it keeps the name of its first request.
+    expect(await ask(s.cookie, "And when was it placed?", one)).toBe(one);
+    const after = await list(s.cookie);
+    expect(after.map((c) => [c.id, c.title, c.runs])).toEqual([
+      [one, "Order 1208, what does the customer want?", 2],
+      [two, "Which plan is Owen Castellanos on?", 1],
+    ]);
+    expect(Date.parse(after[0]!.lastActivityAt)).toBeGreaterThanOrEqual(Date.parse(after[0]!.startedAt));
+    expect((await list(s.cookie, "?limit=1")).map((c) => c.id)).toEqual([one]);
+
+    // A draft request is named the way staff read it, not by the bare id the model was sent.
+    const m = await openMessage(s.cookie, "felix.brandt@example.com");
+    const run = await startRun(s.cookie, `Draft a reply to support message ${m.id}.`, draftScript(m.id, "Hello."));
+    await pendingFor(s.cookie, run);
+    const top = (await list(s.cookie))[0]!;
+    expect(top.title).toBe(`Draft a reply to Felix Brandt: “${m.subject}”`);
+    expect(top.active).toBe(true);
+    await post(s.cookie, `/api/runs/${run}/stop`);
+    await finished(s.cookie, run);
+    expect((await list(s.cookie))[0]!.active).toBe(false);
+
+    // The other store has none of them, cannot open one, and no session means no list.
+    expect(await list(t.cookie)).toEqual([]);
+    expect((await get(t.cookie, `/api/conversations/${one}`)).statusCode).toBe(404);
+    expect((await h.app.inject({ method: "GET", url: "/api/conversations" })).statusCode).toBe(401);
+    expect((await get(s.cookie, "/api/conversations?limit=0")).statusCode).toBe(400);
   });
 });

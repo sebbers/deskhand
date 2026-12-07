@@ -224,6 +224,37 @@ export function runRoutes(ctx: AppContext) {
       if (!live || live.finished) close();
     });
 
+    // The store's recent conversations (D13), newest activity first, each named by its first
+    // request: the way back to one after "New conversation" in the assistant column.
+    app.get("/api/conversations", async (request) => {
+      const { storeId } = currentSession(request);
+      const q = parse(z.object({ limit: z.coerce.number().int().min(1).max(50).optional() }), request.query);
+      // Runs are stored newest first; a conversation's first request is its oldest run among them.
+      const runs = await listRuns(ctx.db, storeId, { limit: 300 });
+      const byConversation = new Map<string, RunRow[]>();
+      for (const run of runs) {
+        if (!run.conversationId) continue;
+        byConversation.set(run.conversationId, [...(byConversation.get(run.conversationId) ?? []), run]);
+      }
+      const recent = [...byConversation.entries()].slice(0, q.limit ?? 10);
+      const firsts = recent.map(([, rs]) => rs[rs.length - 1]!);
+      const extras = await describeRuns(ctx, storeId, firsts);
+      return {
+        items: recent.map(([id, rs]) => {
+          const first = rs[rs.length - 1]!;
+          const last = rs[0]!;
+          return {
+            id,
+            title: extras.get(first.id)?.requestLabel ?? first.request ?? "",
+            startedAt: first.startedAt.toISOString(),
+            lastActivityAt: (last.finishedAt ?? last.startedAt).toISOString(),
+            runs: rs.length,
+            active: rs.some((r) => r.status === "running" || r.status === "awaiting_approval"),
+          };
+        }),
+      };
+    });
+
     app.get("/api/conversations/:id", async (request) => {
       const { storeId } = currentSession(request);
       const { id } = parse(z.object({ id: z.string().max(100) }), request.params);

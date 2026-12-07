@@ -29,8 +29,8 @@ export function agentLevelMessage(tool: Pick<ToolDef, "name">): string {
     `Not allowed at this store's agent level (draft_only): ${tool.name} was not run and nothing changed. ` +
     "At draft_only you can use the read tools and draft a reply with reply_to_customer. " +
     "Tell the staff member three things in plain words: what you would have proposed; that nothing was done; and " +
-    'that to let you propose it they can set "Agent level" to "Actions with approval" (in the Deskhand admin, ' +
-    "bottom left of the page) and ask again, or do it themselves. Don't retry it, and don't say it was done."
+    'that to let you propose it they can change the "Agent level" setting to "Actions with approval" in the ' +
+    "Deskhand admin and ask again, or do it themselves. Don't retry it, and don't say it was done."
   );
 }
 
