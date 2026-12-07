@@ -1,0 +1,57 @@
+# Fly.io configuration for the public Deskhand demo. Steps: docs/DEPLOY.md.
+# Secrets (DATABASE_URL and, optionally, MIGRATE_DATABASE_URL) are set with `fly secrets set`,
+# never here.
+
+# Change this to any free name; it becomes https://<app>.fly.dev.
+app = "deskhand-demo"
+# San Jose, the Fly region closest to San Francisco. Pick the Neon region nearest to it.
+primary_region = "sjc"
+
+[build]
+  dockerfile = "Dockerfile"
+
+[deploy]
+  # Runs once per deploy, before the new version starts, in a temporary machine with the app's
+  # secrets. Uses MIGRATE_DATABASE_URL if set, else DATABASE_URL (it needs a direct connection).
+  release_command = "node --import tsx packages/store/src/migrate.ts"
+
+[env]
+  NODE_ENV = "production"
+  HOST = "0.0.0.0"
+  PORT = "8080"
+  WEB_DIST_DIR = "/app/apps/web/dist"
+  # Rehearsal mode: the scripted fake provider. No model is called and no key is needed.
+  DESKHAND_PROVIDER = "fake"
+  # Fly's proxy terminates TLS: trust its X-Forwarded-Proto, and count per-visitor limits by the
+  # address it reports (a client can't set this header; Fly overwrites it).
+  TRUST_PROXY = "true"
+  CLIENT_IP_HEADER = "fly-client-ip"
+  # The release command above has migrated already, so a waking machine doesn't repeat it.
+  MIGRATE_ON_START = "false"
+  # One demo store takes about a third of a megabyte; this bounds storage near 100 MB.
+  MAX_LIVE_DEMO_STORES = "300"
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  # Stop when nobody is using it and start on the next request.
+  auto_stop_machines = "stop"
+  auto_start_machines = true
+  min_machines_running = 0
+
+  [http_service.concurrency]
+    type = "requests"
+    soft_limit = 100
+    hard_limit = 200
+
+  [[http_service.checks]]
+    # Answers without touching the database, so checks don't keep Neon awake.
+    method = "GET"
+    path = "/api/health"
+    interval = "30s"
+    timeout = "5s"
+    grace_period = "20s"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "512mb"

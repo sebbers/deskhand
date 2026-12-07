@@ -1,0 +1,20 @@
+# Keep the build context small and secrets out of the image.
+.git
+.github
+.env
+.env.*
+!.env.example
+**/node_modules
+**/dist
+**/dist-types
+**/*.tsbuildinfo
+**/test
+coverage
+docs
+*.md
+fly.toml
+Dockerfile
+.dockerignore
+# Evals are not part of the service; only the manifest is needed so npm ci sees every workspace.
+evals/*
+!evals/package.json

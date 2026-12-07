@@ -10,8 +10,22 @@ const bool = z
   .optional()
   .transform((v) => v === "true" || v === "1");
 
+/** A flag that is on unless it is set to false/0. */
+const boolDefaultTrue = z
+  .enum(["true", "false", "1", "0", ""])
+  .optional()
+  .transform((v) => v !== "false" && v !== "0");
+
 const EnvSchema = z.object({
   DATABASE_URL: z.string().min(1).default("postgres://localhost:5434/deskhand"),
+  MIGRATE_DATABASE_URL: z.string().optional(),
+  MIGRATE_ON_START: boolDefaultTrue,
+  WEB_DIST_DIR: z.string().optional(),
+  CLIENT_IP_HEADER: z
+    .string()
+    .regex(/^[A-Za-z0-9-]*$/)
+    .optional(),
+  PURGE_INTERVAL_MINUTES: z.coerce.number().int().min(1).default(60),
   PORT: z.coerce.number().int().min(0).max(65535).default(8280),
   HOST: z.string().min(1).default("127.0.0.1"),
   APP_ORIGIN: z.url().default("http://localhost:5290"),
@@ -26,6 +40,26 @@ const EnvSchema = z.object({
 
 export interface Config {
   databaseUrl: string;
+  /**
+   * The connection migrations use. They hold a session-level advisory lock, which needs a direct
+   * connection; set MIGRATE_DATABASE_URL when DATABASE_URL points at a transaction-mode pooler.
+   */
+  migrateDatabaseUrl: string;
+  /** Migrate when the server starts (default). Off when a release step has already done it. */
+  migrateOnStart: boolean;
+  /**
+   * The built web app (apps/web/dist) to serve from this server, so the app and its API share one
+   * origin in production. Unset in development and tests: Vite serves the web app there.
+   */
+  webDistDir: string | null;
+  /**
+   * A request header that carries the client's address, set by the platform's proxy and not by
+   * the client (Fly: fly-client-ip). The demo-store quota is counted per address; without this it
+   * uses the socket address (or X-Forwarded-For when TRUST_PROXY is on, which a client can extend).
+   */
+  clientIpHeader: string | null;
+  /** How often expired demo stores are purged while the server runs. */
+  purgeIntervalMs: number;
   port: number;
   host: string;
   /** The web app's origin: CORS and the Origin check on state-changing requests. */
@@ -56,6 +90,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const e = parsed.data;
   return {
     databaseUrl: e.DATABASE_URL,
+    migrateDatabaseUrl: e.MIGRATE_DATABASE_URL || e.DATABASE_URL,
+    migrateOnStart: e.MIGRATE_ON_START,
+    webDistDir: e.WEB_DIST_DIR || null,
+    clientIpHeader: e.CLIENT_IP_HEADER ? e.CLIENT_IP_HEADER.toLowerCase() : null,
+    purgeIntervalMs: e.PURGE_INTERVAL_MINUTES * 60 * 1000,
     port: e.PORT,
     host: e.HOST,
     appOrigin: new URL(e.APP_ORIGIN).origin,

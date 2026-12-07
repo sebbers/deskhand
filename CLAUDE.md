@@ -20,3 +20,12 @@ rule is enforced and name the test that checks it.
 - Postgres 17 at localhost:5434 (user `s`, no password). Dev database `deskhand`. Tests create a fresh database per file
   via `@deskhand/store/testing` (TEST_DATABASE_URL overrides the admin URL).
 - `npm run typecheck`, `npm run lint`, `npm test`, `npm run format:check` must pass before a track reports done.
+
+## Deployment
+- One service: in production the API serves the built web app (apps/api/src/static.ts, on when `WEB_DIST_DIR` is
+  set). `Dockerfile` and `fly.toml` are at the root; the owner's steps are in docs/DEPLOY.md. Agents don't deploy.
+- The server runs the `.ts` sources with tsx (packages export `./src/index.ts`), so tsx is a runtime dependency of
+  apps/api and packages/store. Keep new runtime imports out of devDependencies.
+- Secrets (`DATABASE_URL`, keys) are set with `fly secrets set`, never in fly.toml, the Dockerfile or the repo.
+- Demo stores expire after 24 hours and are purged at startup, hourly and on new-store creation
+  (apps/api/src/maintenance.ts).

@@ -1,16 +1,30 @@
 /**
  * Applies migrations/*.sql in name order, each in its own transaction, once.
- * Run: npm run migrate (uses DATABASE_URL).
+ * Run: npm run migrate (uses MIGRATE_DATABASE_URL, else DATABASE_URL).
+ *
+ * The run holds a session-level advisory lock, so it needs a direct connection: a pooler in
+ * transaction mode (Neon's "-pooler" host, PgBouncer) hands each statement to whichever server
+ * connection is free, and the lock and its unlock would land on different sessions.
+ * MIGRATE_DATABASE_URL names that direct connection when DATABASE_URL points at a pooler.
  */
 import { readFile, readdir } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import pg from "pg";
 
+export const DEFAULT_DATABASE_URL = "postgres://localhost:5434/deskhand";
+
+/** The connection migrations use: MIGRATE_DATABASE_URL, else DATABASE_URL, else the local default. */
+export function migrationUrl(env: NodeJS.ProcessEnv = process.env): string {
+  return env.MIGRATE_DATABASE_URL || env.DATABASE_URL || DEFAULT_DATABASE_URL;
+}
+
 const MIGRATIONS = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../migrations");
 
 export async function migrate(connectionString: string, log: (msg: string) => void = () => {}): Promise<string[]> {
   const client = new pg.Client({ connectionString });
+  // A connection dropped while idle must not end the process; the next query reports the failure.
+  client.on("error", () => {});
   await client.connect();
   const applied: string[] = [];
   try {
@@ -46,8 +60,7 @@ export async function migrate(connectionString: string, log: (msg: string) => vo
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
-  const url = process.env.DATABASE_URL ?? "postgres://localhost:5434/deskhand";
-  migrate(url, console.log)
+  migrate(migrationUrl(), console.log)
     .then((applied) => console.log(applied.length ? `done (${applied.length})` : "up to date"))
     .catch((err: unknown) => {
       console.error(err);

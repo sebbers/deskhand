@@ -13,6 +13,7 @@ import { ApiError, registerErrorHandler } from "./errors.js";
 import { mcpRoutes } from "./mcp/http.js";
 import { providerFactory } from "./provider.js";
 import { RunRegistry } from "./runs/registry.js";
+import { staticFallback } from "./static.js";
 import { actionRoutes } from "./routes/actions.js";
 import { runRoutes } from "./routes/runs.js";
 import { publicSessionRoutes, sessionRoutes } from "./routes/session.js";
@@ -69,7 +70,21 @@ export async function buildApp(config: Config, deps: AppDeps): Promise<FastifyIn
   });
 
   app.decorate("ctx", ctx);
-  registerErrorHandler(app);
+  // Production: the built web app is the fallback for anything no route matched (static.ts).
+  registerErrorHandler(app, config.webDistDir ? await staticFallback(config.webDistDir) : undefined);
+
+  // The demo is public: every response says not to sniff types, not to be framed and not to leak
+  // the URL; over https (production, behind the platform's proxy) browsers are told to stay on it.
+  // Responses written straight to the socket (SSE, MCP) set their own headers.
+  app.addHook("onSend", async (request, reply) => {
+    reply.header("x-content-type-options", "nosniff");
+    reply.header("x-frame-options", "DENY");
+    reply.header("referrer-policy", "same-origin");
+    reply.header("cross-origin-opener-policy", "same-origin");
+    if (config.nodeEnv === "production" && request.protocol === "https") {
+      reply.header("strict-transport-security", "max-age=31536000; includeSubDomains");
+    }
+  });
   await app.register(cookie);
   app.decorateRequest("session", null);
 

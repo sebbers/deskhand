@@ -35,6 +35,18 @@ export function currentSession(request: FastifyRequest): SessionRow {
   return request.session;
 }
 
+/**
+ * The client's address for per-address limits. Behind a platform proxy the socket address is the
+ * proxy's, and X-Forwarded-For can be extended by the client; the platform's own header
+ * (CLIENT_IP_HEADER, e.g. fly-client-ip) is set by the proxy and replaces anything the client sent.
+ */
+export function clientAddress(ctx: AppContext, request: FastifyRequest): string {
+  const name = ctx.config.clientIpHeader;
+  const raw = name ? request.headers[name] : undefined;
+  const value = (Array.isArray(raw) ? raw[0] : raw)?.trim();
+  return value && value.length <= 64 ? value : request.ip;
+}
+
 export function setSessionCookie(ctx: AppContext, reply: FastifyReply, token: string, expiresAt: Date): void {
   reply.setCookie(SESSION_COOKIE, token, {
     httpOnly: true,
