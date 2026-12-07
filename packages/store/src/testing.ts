@@ -23,11 +23,22 @@ export async function createTestDb(): Promise<TestDb> {
   url.pathname = `/${name}`;
   await migrate(url.toString());
   const pool = createPool(url.toString(), 20);
+  // drop() ends the pool and then drops the database with (force). A connection that is still
+  // closing when the server terminates it emits an "error" event (57P01) on a client the pool has
+  // already let go of, which nothing listens to: vitest reports it as an unhandled error and
+  // fails the run. Listen on every client, and ignore connection errors once drop() has started.
+  let dropping = false;
+  pool.on("connect", (client) => {
+    client.on("error", (err) => {
+      if (!dropping) throw err;
+    });
+  });
   return {
     url: url.toString(),
     pool,
     db: createDb(pool),
     drop: async () => {
+      dropping = true;
       await pool.end();
       const a = new pg.Client({ connectionString: ADMIN_URL });
       await a.connect();
