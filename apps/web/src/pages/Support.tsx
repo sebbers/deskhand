@@ -9,6 +9,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { Link, useOutletContext, useParams } from "react-router";
+import { useAgentActivity } from "../agent/activity";
 import { ApprovalCard } from "../agent/ApprovalCard";
 import { Badge, StatusBadge } from "../components/Badge";
 import { CustomerText } from "../components/CustomerText";
@@ -29,6 +30,13 @@ export const draftRequest = (messageId: string) => `Draft a reply to support mes
 /** What staff see for that request in the chat. Same wording as the API's requestLabel (Runs, trace). */
 export const draftRequestLabel = (customerName: string, subject: string) =>
   `Draft a reply to ${customerName}: \u201c${subject}\u201d`;
+
+/** What became of a draft that was never sent. Never worded as if anything reached the customer. */
+const UNSENT = {
+  declined: "A draft was declined",
+  stopped: "The run was stopped before anyone decided on its draft",
+  expired: "A draft expired with no decision",
+} as const;
 
 export function SupportPage() {
   useDocumentTitle("Support");
@@ -65,15 +73,29 @@ function SupportMessage({ id }: { id: string }) {
   const [confirmClose, setConfirmClose] = useState(false);
   const [asked, setAsked] = useState(false);
   const message = useQuery({ queryKey: ["support", "message", id], queryFn: () => api.supportMessage(id) });
-  // "Asked the assistant for a draft" is true until that draft has come and gone (declined,
-  // stopped or expired): after that the note would point at a draft that no longer exists.
+  // What the assistant is doing with this message's draft request, said here on the page: on a
+  // narrow screen the assistant column is far below, and pressing "Draft a reply" would otherwise
+  // look as if nothing happened.
+  const activity = useAgentActivity();
+  const mine = activity.request === draftRequest(id);
+  const working = mine && activity.running;
+  // Pressed, and the assistant has not picked the request up yet (or said why it won't).
+  const handingOver = asked && !mine && !activity.refused;
   const hasDraft = (message.data?.pendingReplies.length ?? 0) > 0;
-  const sawDraft = useRef(false);
+  // The press is answered once the request ran: what came of it is on the page from then on.
+  const sawWork = useRef(false);
   useEffect(() => {
-    if (!asked) sawDraft.current = false;
-    else if (hasDraft) sawDraft.current = true;
-    else if (sawDraft.current) setAsked(false);
-  }, [asked, hasDraft]);
+    if (!asked) sawWork.current = false;
+    else if (working || hasDraft) sawWork.current = true;
+    else if (sawWork.current) setAsked(false);
+  }, [asked, working, hasDraft]);
+  // The status is shown where the draft will be. Brought into view once, by the least scroll that
+  // shows it, and only after the visitor pressed the button: never while they are just reading.
+  const statusRef = useRef<HTMLParagraphElement>(null);
+  const statusShown = (working || handingOver) && !hasDraft;
+  useEffect(() => {
+    if (statusShown && asked) statusRef.current?.scrollIntoView?.({ block: "nearest" });
+  }, [statusShown, asked]);
   useDocumentTitle(message.data ? `Support: ${message.data.subject}` : "Support message");
   // What the lookups behind the waiting draft found, read from that run's stored tool results.
   const draftRunId = message.data?.pendingReplies.find((a) => a.runId)?.runId ?? null;
@@ -112,6 +134,7 @@ function SupportMessage({ id }: { id: string }) {
   const m = message.data;
   const waiting = m.pendingReplies.length > 0;
   const facts = lookupFacts(draftRun.data?.events ?? []);
+  const unsent = m.unsentDrafts ?? [];
 
   const firstName = m.customer.name.trim().split(/\s+/)[0] || "The customer";
 
@@ -150,8 +173,14 @@ function SupportMessage({ id }: { id: string }) {
             <button
               type="button"
               className="btn btn-primary"
-              disabled={waiting || !shell}
-              title={waiting ? "A draft is already waiting for your approval" : undefined}
+              disabled={waiting || working || handingOver || !shell}
+              title={
+                waiting
+                  ? "A draft is already waiting for your approval"
+                  : working || handingOver
+                    ? "The assistant is working on a draft"
+                    : undefined
+              }
               onClick={() => {
                 shell?.askAgent(draftRequest(m.id), draftRequestLabel(m.customer.name, m.subject));
                 setAsked(true);
@@ -229,10 +258,64 @@ function SupportMessage({ id }: { id: string }) {
               ))}
             </ul>
           </section>
-        ) : m.status === "open" && asked ? (
-          <p className="notice notice-info" role="status">
-            Asked the assistant for a draft. Follow it in the panel on the right; the draft will appear there and here.
+        ) : m.status === "open" && statusShown ? (
+          <p className="notice notice-info draft-status" role="status" ref={statusRef}>
+            <span className="spinner" aria-hidden="true" />
+            <span>
+              <strong>The assistant is reading the message and looking things up…</strong>{" "}
+              {activity.step && working ? (
+                <span className="draft-status-step">
+                  {/* "Looking up order 1214…" while it runs, "Looked up order 1214." once done. */}
+                  Latest step: {activity.step}
+                  {activity.step.endsWith("…") ? "" : "."}{" "}
+                </span>
+              ) : null}
+              <span className="draft-status-step">The draft will appear here for you to edit and send.</span>
+            </span>
           </p>
+        ) : m.status === "open" && asked && activity.refused ? (
+          <p className="notice notice-error" role="alert">
+            No draft was started. {activity.refused}
+          </p>
+        ) : m.status === "open" && mine && activity.ended && unsent.length === 0 ? (
+          // The run ended and left no draft at all (stopped or failed while it was looking things up).
+          <p className="notice notice-info" role="status">
+            {activity.ended === "finished"
+              ? "The assistant finished without writing a draft; its answer is in the assistant panel."
+              : "The assistant stopped before it wrote a draft."}{" "}
+            Nothing was sent. You can ask again with Draft a reply.
+          </p>
+        ) : null}
+
+        {unsent.length > 0 ? (
+          <section className="convo-unsent" aria-label="Drafts that were not sent">
+            <ul>
+              {unsent.map((d) => (
+                <li key={d.id}>
+                  <details className="inline-details unsent-draft">
+                    <summary>
+                      {UNSENT[d.outcome]}, {formatDateTime(d.at)}. Nothing was sent.
+                      <span className="unsent-open"> Read the draft</span>
+                    </summary>
+                    {d.draftedBody ? (
+                      <p className="reply-text reply-text-draft">{d.draftedBody}</p>
+                    ) : (
+                      <p className="muted small">The drafted text was not kept.</p>
+                    )}
+                    <p className="muted small">
+                      This text was never sent to {firstName}.
+                      {d.runId ? (
+                        <>
+                          {" "}
+                          <Link to={`/runs/${encodeURIComponent(d.runId)}`}>How the assistant wrote it</Link>
+                        </>
+                      ) : null}
+                    </p>
+                  </details>
+                </li>
+              ))}
+            </ul>
+          </section>
         ) : null}
 
         {m.replies.length > 0 ? (

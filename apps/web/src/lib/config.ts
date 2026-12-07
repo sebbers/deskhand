@@ -9,8 +9,17 @@
  */
 const TOUR_VIDEO_ADDRESS = "/tour.webm";
 
+/**
+ * A still from the shipped video (apps/web/public/tour-poster.webp), shown in the player before
+ * play so it is not a dark box. Only for the shipped video: another address has no still here.
+ */
+export const tourPoster = (url: string): string | undefined =>
+  url === TOUR_VIDEO_ADDRESS ? "/tour-poster.webp" : undefined;
+
 /** What the shipped video is, said on its button: 1 min 45 s, silent, captioned. */
 export const TOUR_VIDEO_LABEL = "Watch the tour (1:45, no sound)";
+/** The caption over the player where it is always shown (the landing page). */
+export const TOUR_TITLE = "The tour (1:45, no sound)";
 
 const fromEnv: unknown = import.meta.env?.VITE_TOUR_VIDEO_URL;
 

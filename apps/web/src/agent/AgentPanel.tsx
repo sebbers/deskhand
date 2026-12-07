@@ -3,9 +3,13 @@
  * (D4), run footers, and the composer. State lives in useConversation / runState.
  */
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { AgentLevelLink } from "../components/AgentLevelLink";
 import { Badge } from "../components/Badge";
+import { clearAgentActivity, setAgentActivity, type AgentActivity } from "./activity";
 import { ApprovalCard } from "./ApprovalCard";
+import { stepTitle } from "./describeStep";
+import { EarlierConversations, EARLIER_ID } from "./EarlierConversations";
 import { focusPageCard, usePageShows } from "./pageCards";
 import { Composer } from "./Composer";
 import { MessageText } from "./MessageText";
@@ -37,11 +41,15 @@ export const SUGGESTED_PROMPTS: Record<AgentLevel, string[]> = {
   ],
 };
 
-const SUGGESTIONS_LEAD: Record<AgentLevel, string> = {
-  draft_only:
-    "Ask in plain English. At this store's agent level (Draft only) the assistant looks things up and drafts replies " +
-    "for you to edit and send. To let it propose refunds and other changes, set Agent level, at the bottom left, to " +
-    "Actions with approval.",
+/** The setting is named and linked, never placed ("bottom left"): where it is depends on the width. */
+const SUGGESTIONS_LEAD: Record<AgentLevel, ReactNode> = {
+  draft_only: (
+    <>
+      Ask in plain English. At this store's agent level (Draft only) the assistant looks things up and drafts replies
+      for you to edit and send. To let it propose refunds and other changes, set <AgentLevelLink /> to Actions with
+      approval.
+    </>
+  ),
   actions_with_approval:
     "Ask in plain English. The assistant looks things up, and asks you before it moves money or takes anything away.",
 };
@@ -98,6 +106,22 @@ export function AgentPanel({
   const scrollRef = useRef<HTMLDivElement>(null);
   const stickRef = useRef(true);
   const running = state.activeRunId !== null;
+  const [earlierOpen, setEarlierOpen] = useState(false);
+  const earlierToggle = useRef<HTMLButtonElement>(null);
+
+  // What the latest request is doing, for the page beside this column (agent/activity.ts).
+  const activity = latestActivity(state.entries, running, state.starting, refused);
+  useEffect(() => {
+    setAgentActivity(activity);
+  }, [activity.request, activity.running, activity.step, activity.ended, activity.refused]);
+  useEffect(() => clearAgentActivity, []);
+  // A run starting (from here or from a page) is what the column is for now: the list gets out of its way.
+  const busy = running || state.starting;
+  const wasBusy = useRef(busy);
+  useEffect(() => {
+    if (busy && !wasBusy.current) setEarlierOpen(false);
+    wasBusy.current = busy;
+  }, [busy]);
 
   // Keep the transcript pinned to the bottom while new content arrives, unless the reader scrolled
   // up. Not while an approval card is waiting: the reader is about to click in it (or is editing a
@@ -167,15 +191,49 @@ export function AgentPanel({
             </p>
           ) : null}
         </div>
-        <button
-          type="button"
-          className="btn btn-ghost btn-small"
-          onClick={convo.newConversation}
-          disabled={running || (state.entries.length === 0 && !state.conversationId)}
-        >
-          New conversation
-        </button>
+        <div className="agent-head-actions">
+          <button
+            type="button"
+            className="btn btn-ghost btn-small"
+            onClick={convo.newConversation}
+            disabled={running || (state.entries.length === 0 && !state.conversationId)}
+          >
+            New conversation
+          </button>
+          {/* A new conversation hides the open one; this is where it, and the others, are found again. */}
+          <button
+            type="button"
+            ref={earlierToggle}
+            className="btn btn-ghost btn-small"
+            aria-expanded={earlierOpen}
+            aria-controls={EARLIER_ID}
+            onClick={() => setEarlierOpen((o) => !o)}
+          >
+            Earlier conversations
+          </button>
+        </div>
       </header>
+
+      {earlierOpen ? (
+        <div className="earlier-anchor">
+          <EarlierConversations
+            toggle={earlierToggle}
+            onClose={(refocus) => {
+              setEarlierOpen(false);
+              if (refocus) earlierToggle.current?.focus();
+            }}
+            currentId={state.conversationId}
+            blocked={running || state.starting}
+            onOpen={(id) => {
+              if (!convo.openConversation(id)) return;
+              setRefused(null);
+              setEarlierOpen(false);
+              stickRef.current = true;
+              earlierToggle.current?.focus();
+            }}
+          />
+        </div>
+      ) : null}
 
       <div className="agent-scroll" ref={scrollRef} onScroll={onScroll}>
         {convo.restoring ? (
@@ -234,6 +292,31 @@ export function AgentPanel({
       />
     </aside>
   );
+}
+
+/** The latest request and where its run has got to, from the transcript. */
+function latestActivity(
+  entries: ChatEntry[],
+  running: boolean,
+  starting: boolean,
+  refused: string | null,
+): AgentActivity {
+  let from = -1;
+  for (let i = entries.length - 1; i >= 0 && from < 0; i--) if (entries[i]!.kind === "user") from = i;
+  const asked = entries[from];
+  const since = from < 0 ? [] : entries.slice(from + 1);
+  const steps = since.filter((e) => e.kind === "tool");
+  const step = steps[steps.length - 1];
+  const finish = since.find((e) => e.kind === "finish");
+  return {
+    request: asked?.kind === "user" ? asked.text : null,
+    running: running || starting,
+    // While a request is being started the transcript may still be the previous conversation's:
+    // its last step is not this request's.
+    step: !starting && step?.kind === "tool" ? stepTitle(step) : null,
+    ended: !running && !starting && finish?.kind === "finish" ? finish.status : null,
+    refused,
+  };
 }
 
 function hasOpenBubble(entries: ChatEntry[]) {

@@ -77,7 +77,7 @@ runs cost money and are made with your own key, `npm run eval -- --provider anth
 | `evals` | Tasks, runner, checks, reports |
 | `Dockerfile`, `fly.toml` | One-service deployment (API serving the web build); steps in `docs/DEPLOY.md` |
 
-TypeScript throughout, Postgres 17, 407 tests (`npm test`), CI on every push.
+TypeScript throughout, Postgres 17, 439 tests (`npm test`), CI on every push.
 
 ## Run it locally
 

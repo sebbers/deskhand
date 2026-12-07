@@ -70,8 +70,9 @@ export function tourSteps(tour: TourState, level: AgentLevel | undefined, traceO
     ? { go: `/support/${tour.pendingReplyMessageId}`, focusReply: true }
     : null;
   const inbox: TourAction = { go: "/support?status=all" };
-  const noMessages =
-    "Every message has been answered or closed. Reset store (at the bottom of the page) gives you a fresh inbox.";
+  // Controls are named, never placed on the screen: where they are depends on the width. The
+  // checklist makes "Reset store" a link to the button (TryIt).
+  const noMessages = "Every message has been answered or closed. Reset store gives you a fresh inbox.";
 
   const draft: TourStep = {
     id: "draft",
@@ -109,7 +110,7 @@ export function tourSteps(tour: TourState, level: AgentLevel | undefined, traceO
         : { label: "Open the inbox", hint: noMessages, action: inbox }),
   };
 
-  const noOrders = "Every order has been refunded in full. Reset store (at the bottom of the page) starts again.";
+  const noOrders = "Every order has been refunded in full. Reset store starts again.";
   const refuse: TourStep = {
     id: "refuse",
     title: "Ask for a refund and see it refused",
@@ -151,7 +152,7 @@ export function tourSteps(tour: TourState, level: AgentLevel | undefined, traceO
             }
           : {
               label: `Set Actions with approval and ask to refund order ${tour.approveOrder}`,
-              hint: "This changes Agent level (bottom left), then asks. Press Approve on the card in the panel.",
+              hint: "This changes the Agent level setting, then asks. Press Approve on the card in the panel.",
               action: {
                 setLevel: "actions_with_approval" as const,
                 ask: { text: `Refund order ${tour.approveOrder}` },
@@ -168,7 +169,7 @@ export function tourSteps(tour: TourState, level: AgentLevel | undefined, traceO
       ? { label: "Open the latest run trace", hint: null, action: { go: `/runs/${tour.latestRunId}` } }
       : {
           label: "Open the list of runs",
-          hint: "Nothing has run yet. Do any step above and its trace appears here.",
+          hint: "Nothing has run yet. Do any of the other steps and its trace appears here.",
           action: { go: "/runs" },
         }),
   };

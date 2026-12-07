@@ -174,6 +174,14 @@ pre {
     background 0.12s,
     border-color 0.12s;
 }
+/* A link that is a button in looks (/about's "Back to your demo store"): an inline <a> ignores
+   min-height and keeps the link underline, so it is laid out as the button it stands in for. */
+a.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
+}
 .btn:disabled {
   cursor: not-allowed;
   opacity: 0.55;
@@ -184,6 +192,7 @@ pre {
 }
 .btn-primary:hover:not(:disabled) {
   background: var(--accent-text);
+  color: var(--accent-ink);
 }
 .btn-secondary {
   background: var(--surface);
@@ -324,15 +333,31 @@ pre {
   color: var(--danger);
   margin: 0.75rem 0 0;
 }
+/* Under the main button, close enough to read as its note (.notice resets margins further down). */
+.landing .landing-returning {
+  margin: 0.75rem 0 0;
+}
+/* The tour, always in the card under the main button. */
 .landing-tour {
+  margin: 1.5rem 0 0;
+}
+.landing-tour h2 {
+  font-size: 0.95rem;
+  font-weight: 600;
+  color: var(--ink-2);
+  margin: 0;
+}
+.landing-tour .tour-player {
+  margin-top: 0.5rem;
+}
+.landing-tour-link {
   margin: 0.75rem 0 0;
   font-size: 0.95rem;
 }
-/* The tour, played in the card once the visitor opens it. */
-.landing-player {
+.tour-player {
   margin: 1rem 0 0;
 }
-.landing-video {
+.tour-video {
   display: block;
   width: 100%;
   aspect-ratio: 16 / 9;
@@ -340,15 +365,11 @@ pre {
   border: 1px solid var(--rule-strong);
   border-radius: var(--radius-lg);
 }
-.landing-player-foot {
+.tour-dialog-head {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 0.4rem 1rem;
-  margin: 0.5rem 0 0;
-  font-size: 0.85rem;
-  color: var(--ink-3);
+  gap: 1rem;
 }
 
 .brand-mark {
@@ -373,6 +394,44 @@ pre {
   font-weight: 700;
   font-size: 1.25rem;
   flex: none;
+}
+
+/* The same player in a dialog over the app, for a visitor who is already in a store. */
+.tour-dialog {
+  width: min(46rem, calc(100vw - 2rem));
+  max-height: calc(100vh - 2rem);
+  padding: 0;
+  border: 1px solid var(--rule-strong);
+  border-radius: var(--radius-xl);
+  background: var(--surface);
+  color: var(--ink);
+  overflow: auto;
+}
+.tour-dialog::backdrop {
+  background: rgba(17, 24, 39, 0.55);
+}
+.tour-dialog-body {
+  padding: 1.1rem 1.25rem 1rem;
+}
+.tour-dialog-body h2 {
+  font-size: 1.15rem;
+}
+.tour-dialog .tour-player {
+  margin-top: 0.75rem;
+}
+/* A button that reads as a link (opens something on this page rather than going somewhere). */
+.link-btn {
+  font: inherit;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent-text);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.link-btn:hover {
+  color: var(--accent-deep);
 }
 
 /* A fact as a pill (the lookups' findings on a message, the landing page's three points). */
@@ -430,7 +489,13 @@ pre {
   position: relative; /* contains sr-only text, as .main does */
 }
 .rail-brand {
+  display: block;
   margin: 0 0 0.25rem;
+  border-radius: 12px;
+  text-decoration: none;
+}
+.rail-brand:hover .brand-glyph {
+  background: var(--accent-text);
 }
 .nav {
   list-style: none;
@@ -560,6 +625,10 @@ pre {
 .store-id strong {
   color: var(--ink);
   font-weight: 600;
+}
+.store-link {
+  white-space: nowrap;
+  font-weight: 550;
 }
 .reset-confirm {
   display: flex;
@@ -1144,6 +1213,117 @@ pre {
 }
 .agent-head > div {
   min-width: 0;
+}
+.agent-head-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0.35rem;
+  flex: none;
+}
+/* Earlier conversations: a popover over the top of the transcript. The anchor takes no room,
+   so opening it moves nothing. */
+.earlier-anchor {
+  position: relative;
+  height: 0;
+  flex: none;
+  z-index: 5;
+}
+.earlier {
+  position: absolute;
+  top: 0;
+  left: 1.1rem;
+  right: 1.1rem;
+  padding: 0.6rem;
+  border: 1px solid var(--rule-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: 0 10px 28px rgba(17, 24, 39, 0.18);
+  max-height: min(22rem, 60vh);
+  overflow-y: auto;
+}
+.earlier p {
+  margin: 0 0 0.4rem;
+}
+.earlier-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.3rem;
+}
+.earlier-item {
+  font: inherit;
+  width: 100%;
+  min-height: 2.75rem;
+  text-align: left;
+  display: grid;
+  gap: 0.1rem;
+  padding: 0.45rem 0.6rem;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--ink);
+  cursor: pointer;
+}
+.earlier-item:hover:not(:disabled) {
+  background: var(--surface-2);
+  border-color: var(--rule-strong);
+}
+.earlier-item:disabled {
+  cursor: default;
+  color: var(--ink-2);
+}
+.earlier-item[aria-current="true"] {
+  border-color: var(--accent);
+}
+.earlier-title {
+  font-size: 0.88rem;
+  font-weight: 550;
+  overflow-wrap: anywhere;
+}
+.earlier-meta {
+  font-size: 0.78rem;
+  color: var(--ink-3);
+}
+/* Where a draft will appear on a message page, while the assistant is working on it. */
+.draft-status {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.6rem;
+  scroll-margin: 1rem;
+}
+.draft-status .spinner {
+  margin-top: 0.2rem;
+}
+.draft-status-step {
+  display: block;
+}
+/* Drafts that were never sent: one quiet line each, the text on request. */
+.convo-unsent ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.4rem;
+}
+.unsent-draft summary {
+  color: var(--ink-2);
+}
+.unsent-open {
+  color: var(--accent-text);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.unsent-draft[open] .unsent-open {
+  display: none;
+}
+.unsent-draft .reply-text {
+  margin: 0.5rem 0 0.35rem;
+}
+/* Stacked layout only (Shell renders it there): a hidden checklist's way back, at the top. */
+.tryit-show-top {
+  margin: 0.75rem 1rem 0;
 }
 .agent-head .btn {
   flex: none;
@@ -1944,6 +2124,13 @@ pre {
   font-size: 0.8rem;
   color: var(--ink-3);
 }
+.tryit-more {
+  margin: 0;
+  padding: 0.5rem 0 0.35rem;
+  border-top: 1px solid var(--rule);
+  font-size: 0.85rem;
+  color: var(--ink-3);
+}
 .tryit-go {
   max-width: 15rem;
   white-space: normal;
@@ -2043,6 +2230,12 @@ pre {
   .store-id {
     margin-left: 0;
   }
+  /* Touch: the strip's links are the way to the start page and the tour here. */
+  .store-link {
+    display: inline-flex;
+    align-items: center;
+    min-height: 2.75rem;
+  }
   .agent-panel {
     border-left: 0;
     border-top: 1px solid var(--rule);
@@ -2085,7 +2278,9 @@ pre {
     padding: 0.3rem 0.25rem;
     gap: 0;
   }
-  .rail-brand .brand-glyph {
+  /* The whole link goes, not just its glyph: "About this demo" in the store strip is the way
+     there on a phone, and an invisible link would still take a tab stop. */
+  .rail-brand {
     display: none;
   }
   .nav {

@@ -125,13 +125,35 @@ export function storeRoutes(ctx: AppContext) {
       const p = parse(id, request.params);
       const sctx = storeCtx(request);
       const message = await getSupportMessage(sctx, p.id);
-      const pending = await listPendingActions(ctx.db, sctx.storeId, { status: "pending", order: "desc" });
-      const answers = (a: (typeof pending)[number]) => replyMessageId(a) === message.id.toLowerCase();
-      const pendingReplies = pending
-        .filter((a) => a.tool === "reply_to_customer" && answers(a))
-        .map((a) => actionView(a, sctx.now))
-        .filter((a) => a.status === "pending");
-      return { ...message, pendingReplies };
+      // Every reply draft of this store (D13), newest first: the one still waiting, and the ones
+      // that were declined, stopped or left to expire, so the page can say what became of them.
+      const drafts = (await listPendingActions(ctx.db, sctx.storeId, { tool: REPLY_TOOL, order: "desc", limit: 500 }))
+        .filter((a) => replyMessageId(a) === message.id.toLowerCase())
+        .map((a) => ({ view: actionView(a, sctx.now), decidedBy: a.decidedBy }));
+      const pendingReplies = drafts.map((d) => d.view).filter((a) => a.status === "pending");
+      const unsentDrafts = drafts.flatMap(({ view, decidedBy }) => {
+        const outcome =
+          view.status === "expired"
+            ? ("expired" as const)
+            : view.status !== "declined"
+              ? null
+              : decidedBy?.startsWith("system:")
+                ? ("stopped" as const) // the run ended before anyone decided (stopped, or it failed)
+                : ("declined" as const);
+        if (!outcome) return [];
+        const body = (view.details as { replyBody?: unknown } | null)?.replyBody;
+        return [
+          {
+            id: view.id,
+            runId: view.runId,
+            outcome,
+            // An expired draft nobody touched has no decision time: it ended when it expired.
+            at: view.decidedAt ?? view.expiresAt,
+            draftedBody: typeof body === "string" ? body : null,
+          },
+        ];
+      });
+      return { ...message, pendingReplies, unsentDrafts: unsentDrafts.slice(0, 5) };
     });
 
     // D16: close without a reply. Only an open message can be closed.

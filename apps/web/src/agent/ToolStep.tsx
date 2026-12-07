@@ -4,6 +4,7 @@
  * A call refused by the store's agent level (D18) also gets a line for the staff member, outside
  * the collapsed step, saying what to change to allow it.
  */
+import { AgentLevelLink } from "../components/AgentLevelLink";
 import { JsonBlock } from "../components/JsonBlock";
 import { formatDuration, humanize } from "../lib/format";
 import { stepNote, stepTitle } from "./describeStep";
@@ -46,8 +47,8 @@ export function ToolStep({ entry }: { entry: ToolEntry }) {
           <strong>
             Not done: {humanize(entry.name).toLowerCase()} is off at this store's agent level (Draft only).
           </strong>{" "}
-          Nothing was changed. To let the assistant propose it, set <em>Agent level</em>, at the bottom left, to{" "}
-          <em>Actions with approval</em> and ask again. It will still wait for your approval.
+          Nothing was changed. To let the assistant propose it, set <AgentLevelLink /> to <em>Actions with approval</em>{" "}
+          and ask again. It will still wait for your approval.
         </p>
       ) : null}
     </>

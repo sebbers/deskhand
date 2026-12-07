@@ -3,7 +3,7 @@
  * order, after a reset, and when the thing a step needs is gone), and how it is shown.
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -462,54 +462,76 @@ describe("where the checklist's last step and first page come from", () => {
     serve({});
     at("/", <Landing tourUrl="" />);
     expect(screen.getByRole("button", { name: "Start a demo store" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /Watch the tour/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: /The tour/ })).not.toBeInTheDocument();
+    expect(document.querySelector("video")).toBeNull();
     expect(screen.queryByRole("link", { name: /Watch the tour/ })).not.toBeInTheDocument();
   });
 
-  it("the landing page plays the shipped tour in place: nothing loads until it is opened, focus goes to the player and back", async () => {
+  it("the landing page always shows the tour under Start: no button opens or closes it, and it does not take the keyboard", async () => {
     serve({});
-    const pause = vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
     const { container } = at("/", <Landing />);
     const start = screen.getByRole("button", { name: "Start a demo store" });
-    const open = screen.getByRole("button", { name: "Watch the tour (1:45, no sound)" });
-    // Under Start, and no player (so no request for the file) until the visitor asks.
-    expect(start.compareDocumentPosition(open) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(open).toHaveAttribute("aria-expanded", "false");
-    expect(container.querySelector("video")).toBeNull();
-    expect(container.querySelector('[href="/tour.webm"], [src="/tour.webm"]')).toBeNull();
-
-    await userEvent.click(open);
-    expect(open).toHaveAttribute("aria-expanded", "true");
-    const player = screen.getByRole("region", { name: "Tour video" });
+    // There from the start, captioned, below the main button.
+    const tour = screen.getByRole("region", { name: "The tour (1:45, no sound)" });
+    expect(within(tour).getByRole("heading", { level: 2, name: "The tour (1:45, no sound)" })).toBeInTheDocument();
+    expect(start.compareDocumentPosition(tour) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const player = within(tour).getByRole("region", { name: "Tour video" });
     const video = container.querySelector("video")!;
     expect(video).toHaveAttribute("src", "/tour.webm");
     expect(video).toHaveAttribute("controls");
+    // The video itself is fetched only on play; the still shows what it is before that.
     expect(video).toHaveAttribute("preload", "none");
-    expect(video).toHaveAttribute("playsinline");
     expect(video).not.toHaveAttribute("autoplay");
+    expect(video).toHaveAttribute("poster", "/tour-poster.webp");
+    expect(video).toHaveAttribute("playsinline");
     expect(video).toHaveAccessibleName(/1 minute 45 seconds, no sound, with captions/);
-    expect(video).toHaveFocus();
-    // Said honestly, with a plain link for a browser that cannot play WebM.
-    expect(player).toHaveTextContent("Recorded in rehearsal mode: scripted replies, no model.");
-    expect(within(player).getAllByRole("link", { name: /Open the video file/ })[0]).toHaveAttribute(
-      "href",
-      "/tour.webm",
-    );
-    // Start is still there, above it.
-    expect(start).toBeEnabled();
-
-    await userEvent.click(within(player).getByRole("button", { name: "Close the tour" }));
-    expect(pause).toHaveBeenCalled();
-    expect(container.querySelector("video")).toBeNull();
-    expect(open).toHaveAttribute("aria-expanded", "false");
-    expect(open).toHaveFocus();
-
-    // Escape closes it too, from the keyboard.
-    await userEvent.click(open);
-    expect(container.querySelector("video")).toHaveFocus();
+    // Nothing toggles it: no Watch button, no Close button, and Escape leaves it alone.
+    expect(screen.queryByRole("button", { name: /Watch the tour/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Close the tour/ })).not.toBeInTheDocument();
+    expect(container.querySelector("[aria-expanded]")).toBeNull();
+    video.focus();
     await userEvent.keyboard("{Escape}");
-    expect(container.querySelector("video")).toBeNull();
-    expect(open).toHaveFocus();
+    expect(container.querySelector("video")).toBe(video);
+    // Nothing under the video: no note and no link.
+    expect(player.children).toHaveLength(1);
+    expect(tour.querySelector("a")).toBeNull();
+    expect(tour).not.toHaveTextContent(/Download|Not playing|Recorded in rehearsal mode/);
+    expect(video).toHaveTextContent("Your browser cannot play this video.");
+    expect(start).toBeEnabled();
+  });
+
+  it("the page's heading has the keyboard on arrival, not the player", () => {
+    serve({});
+    at("/", <Landing />);
+    expect(screen.getByRole("heading", { level: 1, name: "Deskhand" })).toHaveFocus();
+  });
+
+  it("the still is fetched only when the player comes near the screen (on a phone it starts below the fold)", () => {
+    serve({});
+    let seen: ((entries: { isIntersecting: boolean }[]) => void) | null = null;
+    const observed: Element[] = [];
+    vi.stubGlobal(
+      "IntersectionObserver",
+      class {
+        constructor(cb: (entries: { isIntersecting: boolean }[]) => void) {
+          seen = cb;
+        }
+        observe(el: Element) {
+          observed.push(el);
+        }
+        disconnect() {}
+      },
+    );
+    const { container } = at("/", <Landing />);
+    const video = container.querySelector("video")!;
+    expect(video).not.toHaveAttribute("poster");
+    expect(observed).toEqual([video]);
+    act(() => seen!([{ isIntersecting: false }]));
+    expect(video).not.toHaveAttribute("poster");
+    act(() => seen!([{ isIntersecting: true }]));
+    expect(video).toHaveAttribute("poster", "/tour-poster.webp");
+    expect(video).toHaveAttribute("preload", "none");
+    vi.unstubAllGlobals();
   });
 
   it("an https tour address elsewhere is a link in a new tab, not a player (the page's policy allows media from this origin only)", () => {

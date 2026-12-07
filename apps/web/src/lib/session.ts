@@ -15,6 +15,26 @@ export async function fetchSession(): Promise<Session | null> {
   }
 }
 
+/**
+ * Whether this browser has had a demo store before. Only a flag, set while a session is live
+ * (App), so the landing page can tell a returning visitor that their store has expired.
+ */
+const HAD_STORE_KEY = "deskhand.hadStore";
+export function rememberStore(): void {
+  try {
+    localStorage.setItem(HAD_STORE_KEY, "1");
+  } catch {
+    // ignore: private mode or storage off
+  }
+}
+export function hadStore(): boolean {
+  try {
+    return localStorage.getItem(HAD_STORE_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
 export function useSession() {
   return useQuery({ queryKey: SESSION_KEY, queryFn: fetchSession, staleTime: 60_000, retry: 1 });
 }
