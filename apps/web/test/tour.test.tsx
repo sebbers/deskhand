@@ -8,7 +8,7 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "../src/App";
-import { safeLink } from "../src/lib/config";
+import { isSameOriginPath, safeLink, TOUR_VIDEO_LABEL, TOUR_VIDEO_URL } from "../src/lib/config";
 import type { Session, TourState } from "../src/lib/types";
 import { Landing } from "../src/pages/Landing";
 import { RunDetailPage } from "../src/pages/RunDetail";
@@ -156,12 +156,45 @@ describe("where the cursor goes in a draft", () => {
 });
 
 describe("the tour link slot", () => {
-  it("is empty unless an https address is set", () => {
-    expect(safeLink("")).toBe("");
-    expect(safeLink("  ")).toBe("");
-    expect(safeLink("javascript:alert(1)")).toBe("");
-    expect(safeLink("http://example.com/v")).toBe("");
+  it("accepts an https address or a path on this origin", () => {
     expect(safeLink(" https://example.com/tour ")).toBe("https://example.com/tour");
+    expect(safeLink("/tour.webm")).toBe("/tour.webm");
+    expect(safeLink("  /media/tour.webm?v=2#t=10 ")).toBe("/media/tour.webm?v=2#t=10");
+    expect(safeLink("/")).toBe("/");
+    expect(isSameOriginPath("/tour.webm")).toBe(true);
+    expect(isSameOriginPath("https://example.com/tour")).toBe(false);
+  });
+
+  it("rejects everything else: other schemes, other sites written as paths, and anything with spaces", () => {
+    for (const bad of [
+      "",
+      "  ",
+      "javascript:alert(1)",
+      "http://example.com/v",
+      "//evil.example/tour.webm", // protocol-relative: another site
+      "/\\evil.example/tour.webm", // browsers read "/\\" as "//"
+      "/tour\\x.webm",
+      "\\tour.webm",
+      "tour.webm", // relative: depends on the page it is on
+      "./tour.webm",
+      "../tour.webm",
+      "/tour video.webm",
+      "/tour\n.webm",
+      "/tour\t.webm",
+      "/tour\u0000.webm",
+      "data:video/webm;base64,AAAA",
+      "blob:https://example.com/1",
+      "ftp://example.com/tour.webm",
+      "https:/example.com/tour",
+      "https://",
+      "HTTPS://example.com/tour",
+    ])
+      expect(safeLink(bad), JSON.stringify(bad)).toBe("");
+  });
+
+  it("the build's default is the video shipped with the app, labelled with its length and that it is silent", () => {
+    expect(TOUR_VIDEO_URL).toBe("/tour.webm");
+    expect(TOUR_VIDEO_LABEL).toBe("Watch the tour (1:45, no sound)");
   });
 });
 
@@ -425,11 +458,68 @@ describe("where the checklist's last step and first page come from", () => {
     expect(readTraceOpened("s-2")).toBe(false);
   });
 
-  it("the landing page shows no tour link while none is set", () => {
+  it("the landing page shows no tour while none is set", () => {
     serve({});
-    at("/", <Landing />);
+    at("/", <Landing tourUrl="" />);
     expect(screen.getByRole("button", { name: "Start a demo store" })).toBeInTheDocument();
-    expect(screen.queryByRole("link", { name: /two-minute tour/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Watch the tour/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /Watch the tour/ })).not.toBeInTheDocument();
+  });
+
+  it("the landing page plays the shipped tour in place: nothing loads until it is opened, focus goes to the player and back", async () => {
+    serve({});
+    const pause = vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+    const { container } = at("/", <Landing />);
+    const start = screen.getByRole("button", { name: "Start a demo store" });
+    const open = screen.getByRole("button", { name: "Watch the tour (1:45, no sound)" });
+    // Under Start, and no player (so no request for the file) until the visitor asks.
+    expect(start.compareDocumentPosition(open) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(open).toHaveAttribute("aria-expanded", "false");
+    expect(container.querySelector("video")).toBeNull();
+    expect(container.querySelector('[href="/tour.webm"], [src="/tour.webm"]')).toBeNull();
+
+    await userEvent.click(open);
+    expect(open).toHaveAttribute("aria-expanded", "true");
+    const player = screen.getByRole("region", { name: "Tour video" });
+    const video = container.querySelector("video")!;
+    expect(video).toHaveAttribute("src", "/tour.webm");
+    expect(video).toHaveAttribute("controls");
+    expect(video).toHaveAttribute("preload", "none");
+    expect(video).toHaveAttribute("playsinline");
+    expect(video).not.toHaveAttribute("autoplay");
+    expect(video).toHaveAccessibleName(/1 minute 45 seconds, no sound, with captions/);
+    expect(video).toHaveFocus();
+    // Said honestly, with a plain link for a browser that cannot play WebM.
+    expect(player).toHaveTextContent("Recorded in rehearsal mode: scripted replies, no model.");
+    expect(within(player).getAllByRole("link", { name: /Open the video file/ })[0]).toHaveAttribute(
+      "href",
+      "/tour.webm",
+    );
+    // Start is still there, above it.
+    expect(start).toBeEnabled();
+
+    await userEvent.click(within(player).getByRole("button", { name: "Close the tour" }));
+    expect(pause).toHaveBeenCalled();
+    expect(container.querySelector("video")).toBeNull();
+    expect(open).toHaveAttribute("aria-expanded", "false");
+    expect(open).toHaveFocus();
+
+    // Escape closes it too, from the keyboard.
+    await userEvent.click(open);
+    expect(container.querySelector("video")).toHaveFocus();
+    await userEvent.keyboard("{Escape}");
+    expect(container.querySelector("video")).toBeNull();
+    expect(open).toHaveFocus();
+  });
+
+  it("an https tour address elsewhere is a link in a new tab, not a player (the page's policy allows media from this origin only)", () => {
+    serve({});
+    const { container } = at("/", <Landing tourUrl="https://example.com/tour" />);
+    const link = screen.getByRole("link", { name: /Watch the tour/ });
+    expect(link).toHaveAttribute("href", "https://example.com/tour");
+    expect(link).toHaveAttribute("target", "_blank");
+    expect(link).toHaveAttribute("rel", "noreferrer noopener");
+    expect(container.querySelector("video")).toBeNull();
   });
 
   it("a visitor with a store lands on Support", async () => {

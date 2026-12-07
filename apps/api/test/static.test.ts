@@ -10,10 +10,13 @@ import { gunzipSync } from "node:zlib";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { buildApp } from "../src/app.js";
 import { loadConfig } from "../src/config.js";
+import { parseRange } from "../src/static.js";
 import { setup, type Harness } from "./helpers.js";
 
 const INDEX = '<!doctype html><html><head><title>Deskhand</title></head><body><div id="root"></div></body></html>';
 const SCRIPT = `console.log("${"deskhand ".repeat(400)}");`;
+/** Stands in for the tour video: 5,000 bytes, each one its own position (mod 251). */
+const VIDEO = Buffer.from(Array.from({ length: 5000 }, (_, i) => i % 251));
 let outside: string;
 let dist: string;
 let h: Harness | undefined;
@@ -26,6 +29,7 @@ beforeAll(async () => {
   await writeFile(path.join(dist, "assets", "index-abc123.js"), SCRIPT);
   await writeFile(path.join(dist, "assets", "inter-abc123.woff2"), Buffer.from([1, 2, 3, 4]));
   await writeFile(path.join(dist, "robots.txt"), "User-agent: *\nDisallow: /api/\n");
+  await writeFile(path.join(dist, "tour.webm"), VIDEO);
   // A file next to the build directory that must never be served.
   await writeFile(path.join(outside, "secret.txt"), "not for visitors");
 });
@@ -79,6 +83,100 @@ describe("static serving of the built web app", () => {
     expect(head.statusCode).toBe(200);
     expect(head.headers["content-length"]).toBe(String(SCRIPT.length));
     expect(head.body).toBe("");
+  });
+
+  it("serves video whole without a Range header: video/webm, never gzipped, cached for a while, ranges advertised", async () => {
+    h = await setup({ webDistDir: dist });
+    const res = await get("/tour.webm", { "accept-encoding": "gzip, br" });
+    expect(res.statusCode).toBe(200);
+    expect(res.headers["content-type"]).toBe("video/webm");
+    expect(res.headers["content-encoding"]).toBeUndefined();
+    expect(res.headers["accept-ranges"]).toBe("bytes");
+    expect(res.headers["content-range"]).toBeUndefined();
+    expect(res.headers["content-length"]).toBe("5000");
+    // A fixed name, so not immutable: an hour, then it is fetched again.
+    expect(res.headers["cache-control"]).toBe("public, max-age=3600");
+    expect(res.headers["content-security-policy"]).toBeUndefined();
+    expect(res.headers["x-content-type-options"]).toBe("nosniff");
+    expect(res.rawPayload.equals(VIDEO)).toBe(true);
+
+    const head = await h.app.inject({ method: "HEAD", url: "/tour.webm" });
+    expect(head.statusCode).toBe(200);
+    expect(head.headers["content-length"]).toBe("5000");
+    expect(head.headers["accept-ranges"]).toBe("bytes");
+    expect(head.body).toBe("");
+  });
+
+  it("answers a single byte range with 206: first bytes, a middle range, open-ended, a suffix, and an end past the file", async () => {
+    h = await setup({ webDistDir: dist });
+    const cases: [string, number, number][] = [
+      ["bytes=0-1", 0, 1], // Safari's first probe
+      ["bytes=0-99", 0, 99],
+      ["bytes=1000-1999", 1000, 1999],
+      ["bytes=4000-", 4000, 4999],
+      ["bytes=-500", 4500, 4999],
+      ["bytes=-9999", 0, 4999], // a suffix longer than the file is the whole file
+      ["bytes=4900-99999", 4900, 4999], // the end is clamped
+      ["bytes=4999-4999", 4999, 4999],
+    ];
+    for (const [range, start, end] of cases) {
+      const res = await get("/tour.webm", { range, "accept-encoding": "gzip" });
+      expect(res.statusCode, range).toBe(206);
+      expect(res.headers["content-range"], range).toBe(`bytes ${start}-${end}/5000`);
+      expect(res.headers["content-length"], range).toBe(String(end - start + 1));
+      expect(res.headers["accept-ranges"]).toBe("bytes");
+      expect(res.headers["content-type"]).toBe("video/webm");
+      expect(res.headers["content-encoding"]).toBeUndefined();
+      expect(res.rawPayload.equals(VIDEO.subarray(start, end + 1)), range).toBe(true);
+    }
+    const head = await h.app.inject({ method: "HEAD", url: "/tour.webm", headers: { range: "bytes=10-19" } });
+    expect(head.statusCode).toBe(206);
+    expect(head.headers["content-range"]).toBe("bytes 10-19/5000");
+    expect(head.headers["content-length"]).toBe("10");
+    expect(head.body).toBe("");
+  });
+
+  it("an unsatisfiable range is a 416 that says how long the file is; a range it does not understand gets the whole file", async () => {
+    h = await setup({ webDistDir: dist });
+    for (const range of ["bytes=5000-", "bytes=5000-6000", "bytes=99999-", "bytes=-0"]) {
+      const res = await get("/tour.webm", { range });
+      expect(res.statusCode, range).toBe(416);
+      expect(res.headers["content-range"], range).toBe("bytes */5000");
+      expect(res.body).toBe("");
+    }
+    // Several ranges, another unit, or nonsense: ignored, as a server may, and answered in full.
+    for (const range of ["bytes=0-1,10-11", "items=0-1", "bytes=abc", "bytes=-", "bytes=9-3", "bytes=1e3-"]) {
+      const res = await get("/tour.webm", { range });
+      expect(res.statusCode, range).toBe(200);
+      expect(res.headers["content-range"], range).toBeUndefined();
+      expect(res.rawPayload.length, range).toBe(5000);
+    }
+    expect(parseRange(undefined, 5000)).toBeNull();
+    expect(parseRange("bytes=0-", 0)).toBe("unsatisfiable");
+    expect(parseRange("bytes=-5", 0)).toBe("unsatisfiable");
+    expect(parseRange(" bytes=2-3 ", 5000)).toEqual({ start: 2, end: 3 });
+  });
+
+  it("ranges are for video only, and the video path keeps the guards: no API shadowing, no traversal, a missing file is a 404", async () => {
+    h = await setup({ webDistDir: dist });
+    // Other files ignore Range and are sent whole, as before.
+    const script = await get("/assets/index-abc123.js", { range: "bytes=0-9" });
+    expect(script.statusCode).toBe(200);
+    expect(script.headers["accept-ranges"]).toBeUndefined();
+    expect(script.body).toBe(SCRIPT);
+    // A video name that is not there is a 404 (it has an extension), never the app's HTML.
+    const missing = await get("/other.webm", { range: "bytes=0-1" });
+    expect(missing.statusCode).toBe(404);
+    expect(missing.headers["content-type"]).toContain("application/json");
+    // Under /api and /mcp it stays their JSON 404.
+    for (const url of ["/api/tour.webm", "/mcp/tour.webm"]) {
+      const res = await get(url, { range: "bytes=0-1" });
+      expect(res.statusCode, url).toBe(404);
+      expect(res.headers["content-type"], url).toContain("application/json");
+    }
+    expect((await get("/..%2Fsecret.txt", { range: "bytes=0-1" })).statusCode).toBe(404);
+    // POST is not served.
+    expect((await h.app.inject({ method: "POST", url: "/tour.webm" })).statusCode).toBe(404);
   });
 
   it("never shadows the API or MCP: their routes answer, and unknown paths under them stay JSON 404s", async () => {

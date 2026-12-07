@@ -8,9 +8,14 @@
  * index.html (the SPA fallback, so a reload on /support/<id> works). A missing file with an
  * extension (an old asset name) is a real 404.
  *
+ * Video (the landing page's tour) is not read into memory or compressed: it is streamed from disk
+ * and answers single byte-range requests (206), which Safari needs to play it at all and every
+ * browser needs to seek.
+ *
  * Off unless WEB_DIST_DIR is set (development uses Vite; tests set it to a fixture).
  * Test: test/static.test.ts.
  */
+import { createReadStream } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { gzipSync } from "node:zlib";
@@ -34,7 +39,13 @@ const TYPES: Record<string, string> = {
   ".ico": "image/x-icon",
   ".woff": "font/woff",
   ".woff2": "font/woff2",
+  ".webm": "video/webm",
+  ".mp4": "video/mp4",
 };
+/** Streamed from disk with byte ranges, never cached in memory or gzipped (already compressed). */
+const STREAMED = new Set([".webm", ".mp4"]);
+/** A file with a fixed name (public/tour.webm) can change between deploys: cached for an hour. */
+const UNHASHED_MEDIA_CACHE = "public, max-age=3600";
 /** Text formats worth compressing; fonts and images already are. */
 const COMPRESSIBLE = new Set([".html", ".js", ".mjs", ".css", ".json", ".map", ".svg", ".txt", ".webmanifest"]);
 
@@ -64,9 +75,38 @@ export function isApiPath(pathname: string): boolean {
 export type StaticFallback = (request: FastifyRequest, reply: FastifyReply) => Promise<boolean>;
 
 interface Entry {
-  body: Buffer;
+  /** Null for a streamed file: `file` and `size` say what to send. */
+  body: Buffer | null;
   gzip: Buffer | null;
   type: string;
+  file: string;
+  size: number;
+}
+
+export type ByteRange = { start: number; end: number } | "unsatisfiable" | null;
+
+/**
+ * One byte range from a Range header, for a file of `size` bytes: "bytes=0-99", "bytes=100-" (to
+ * the end) or "bytes=-100" (the last 100). The end is clamped to the file. Null means "send the
+ * whole file": no header, another unit, a malformed value or several ranges (which a server may
+ * ignore). "unsatisfiable" is a well-formed range with nothing in the file to send (416).
+ */
+export function parseRange(header: string | undefined, size: number): ByteRange {
+  if (!header) return null;
+  const m = /^bytes=(\d*)-(\d*)$/.exec(header.trim());
+  if (!m || (m[1] === "" && m[2] === "")) return null;
+  if (m[1] === "") {
+    const last = Number(m[2]);
+    if (!Number.isSafeInteger(last)) return null;
+    if (last === 0 || size === 0) return "unsatisfiable";
+    return { start: Math.max(0, size - last), end: size - 1 };
+  }
+  const start = Number(m[1]);
+  const end = m[2] === "" ? size - 1 : Number(m[2]);
+  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end)) return null;
+  if (m[2] !== "" && end < start) return null;
+  if (start >= size) return "unsatisfiable";
+  return { start, end: Math.min(end, size - 1) };
 }
 
 /**
@@ -86,17 +126,22 @@ export async function staticFallback(dir: string): Promise<StaticFallback> {
   const load = async (file: string): Promise<Entry | null> => {
     const hit = cache.get(file);
     if (hit) return hit;
+    let size: number;
     try {
-      if (!(await stat(file)).isFile()) return null;
+      const info = await stat(file);
+      if (!info.isFile()) return null;
+      size = info.size;
     } catch {
       return null;
     }
     const ext = path.extname(file).toLowerCase();
-    const body = await readFile(file);
+    const body = STREAMED.has(ext) ? null : await readFile(file);
     const entry: Entry = {
       body,
-      gzip: COMPRESSIBLE.has(ext) && body.length > 1024 ? gzipSync(body) : null,
+      gzip: body && COMPRESSIBLE.has(ext) && body.length > 1024 ? gzipSync(body) : null,
       type: TYPES[ext] ?? "application/octet-stream",
+      file,
+      size,
     };
     cache.set(file, entry);
     return entry;
@@ -133,6 +178,27 @@ export async function staticFallback(dir: string): Promise<StaticFallback> {
       !html && pathname.startsWith("/assets/") ? "public, max-age=31536000, immutable" : "no-cache",
     );
     if (html) reply.header("content-security-policy", CONTENT_SECURITY_POLICY);
+    if (entry.body === null) {
+      // Streamed media: the whole file, or the one range asked for.
+      reply.header("accept-ranges", "bytes");
+      if (!pathname.startsWith("/assets/")) reply.header("cache-control", UNHASHED_MEDIA_CACHE);
+      const rangeHeader = request.headers.range;
+      const range = parseRange(typeof rangeHeader === "string" ? rangeHeader : undefined, entry.size);
+      if (range === "unsatisfiable") {
+        reply.header("content-range", `bytes */${entry.size}`);
+        reply.header("content-length", 0);
+        await reply.status(416).send("");
+        return true;
+      }
+      const start = range?.start ?? 0;
+      const end = range?.end ?? entry.size - 1;
+      if (range) reply.header("content-range", `bytes ${start}-${end}/${entry.size}`);
+      reply.header("content-length", entry.size === 0 ? 0 : end - start + 1);
+      reply.status(range ? 206 : 200);
+      if (request.method === "HEAD" || entry.size === 0) await reply.send("");
+      else await reply.send(createReadStream(entry.file, { start, end }));
+      return true;
+    }
     let body = entry.body;
     if (entry.gzip) {
       reply.header("vary", "Accept-Encoding");

@@ -8,8 +8,10 @@ approve it. The same tools are served over MCP, and an eval suite measures how w
 The store is **Fieldmark Type**, a fictional type foundry selling desktop font licenses and yearly web-font
 subscriptions. Every customer, order and name in the seed data is invented.
 
-**Live demo:** _not deployed yet. After following [docs/DEPLOY.md](docs/DEPLOY.md), put the URL here._
+**Live demo:** https://deskhand-demo.fly.dev
 It runs in rehearsal mode (scripted replies, no model), and each visitor gets their own store for 24 hours.
+The landing page has a tour to watch first (1 min 45 s, silent, with captions on screen). The tour was
+recorded in rehearsal mode too: it shows the scripted provider, not a real model.
 
 Built by coding agents (Claude Code) and checked by its test suite and eval harness. The requirements it was
 built against are in [docs/SPEC.md](docs/SPEC.md) (D1–D18); code comments cite the requirement they enforce.
@@ -75,7 +77,7 @@ runs cost money and are made with your own key, `npm run eval -- --provider anth
 | `evals` | Tasks, runner, checks, reports |
 | `Dockerfile`, `fly.toml` | One-service deployment (API serving the web build); steps in `docs/DEPLOY.md` |
 
-TypeScript throughout, Postgres 17, 399 tests (`npm test`), CI on every push.
+TypeScript throughout, Postgres 17, 407 tests (`npm test`), CI on every push.
 
 ## Run it locally
 

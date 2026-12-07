@@ -1,11 +1,16 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, errorMessage } from "../lib/api";
-import { TOUR_VIDEO_URL } from "../lib/config";
+import { isSameOriginPath, TOUR_VIDEO_LABEL, TOUR_VIDEO_URL } from "../lib/config";
 import { SESSION_KEY } from "../lib/session";
 
-export function Landing() {
+/** `tourUrl` is the build's setting (lib/config.ts); tests pass their own. */
+export function Landing({ tourUrl = TOUR_VIDEO_URL }: { tourUrl?: string }) {
   const qc = useQueryClient();
+  const [tourOpen, setTourOpen] = useState(false);
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const tourButtonRef = useRef<HTMLButtonElement>(null);
+  const closedTour = useRef(false);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const start = useMutation({
     mutationFn: api.createDemo,
@@ -23,6 +28,17 @@ export function Landing() {
     document.title = "Deskhand · Fieldmark Type";
     headingRef.current?.focus();
   }, []);
+
+  // Opening moves the keyboard to the player; closing gives it back to the button that opened it.
+  useEffect(() => {
+    if (tourOpen) videoRef.current?.focus();
+    else if (closedTour.current) tourButtonRef.current?.focus();
+  }, [tourOpen]);
+  const closeTour = () => {
+    videoRef.current?.pause?.();
+    closedTour.current = true;
+    setTourOpen(false);
+  };
 
   return (
     <main className="landing">
@@ -54,11 +70,63 @@ export function Landing() {
         >
           {start.isPending ? "Setting up your store…" : "Start a demo store"}
         </button>
-        {/* The owner's "two-minute tour" link. Hidden until TOUR_VIDEO_URL is set (lib/config.ts). */}
-        {TOUR_VIDEO_URL ? (
+        {/* The tour (lib/config.ts). The shipped video plays here, in the card: nothing is fetched
+            until the visitor opens it and presses play. An https address elsewhere is only a link. */}
+        {tourUrl && isSameOriginPath(tourUrl) ? (
+          <>
+            <p className="landing-tour">
+              <button
+                ref={tourButtonRef}
+                type="button"
+                className="btn btn-secondary"
+                aria-expanded={tourOpen}
+                aria-controls="landing-tour-player"
+                onClick={() => (tourOpen ? closeTour() : setTourOpen(true))}
+              >
+                {TOUR_VIDEO_LABEL}
+              </button>
+            </p>
+            {tourOpen ? (
+              <section
+                id="landing-tour-player"
+                className="landing-player"
+                aria-label="Tour video"
+                // Capture: the player's own controls would otherwise keep the key to themselves.
+                onKeyDownCapture={(e) => {
+                  if (e.key === "Escape") closeTour();
+                }}
+              >
+                <video
+                  ref={videoRef}
+                  className="landing-video"
+                  controls
+                  preload="none"
+                  playsInline
+                  tabIndex={0}
+                  aria-label="Tour of Deskhand, 1 minute 45 seconds, no sound, with captions on screen"
+                  src={tourUrl}
+                >
+                  <a href={tourUrl}>Open the video file</a>
+                </video>
+                <p className="landing-player-foot">
+                  <span>
+                    Recorded in rehearsal mode: scripted replies, no model. Not playing?{" "}
+                    <a href={tourUrl} target="_blank" rel="noreferrer noopener">
+                      Open the video file
+                      <span className="sr-only"> (WebM, opens in a new tab)</span>
+                    </a>
+                  </span>
+                  <button type="button" className="btn btn-ghost btn-small" onClick={closeTour}>
+                    Close the tour
+                  </button>
+                </p>
+              </section>
+            ) : null}
+          </>
+        ) : tourUrl ? (
           <p className="landing-tour">
-            <a href={TOUR_VIDEO_URL} target="_blank" rel="noreferrer noopener">
-              Watch the two-minute tour
+            <a href={tourUrl} target="_blank" rel="noreferrer noopener">
+              {TOUR_VIDEO_LABEL}
               <span className="sr-only"> (opens in a new tab)</span>
             </a>
           </p>
