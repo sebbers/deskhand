@@ -42,6 +42,7 @@ export interface CustomerSearchOut {
 export interface CustomerOut {
   id: string;
   email: string;
+  name: Wrapped;
   creditBalanceCents: number;
   orders: { recent: { number: number; totalCents: number; refundedCents: number; products: string }[] };
   subscriptions: {
@@ -73,7 +74,27 @@ export interface LicenseOut {
 }
 
 export interface MessagesOut {
-  items: { id: string; customer: { id: string; email: string }; subject: Wrapped; body: Wrapped }[];
+  items: {
+    id: string;
+    customer: { id: string; email: string };
+    subject: Wrapped;
+    body: Wrapped;
+    status: "open" | "answered" | "closed";
+  }[];
+}
+
+export interface MessageOut {
+  id: string;
+  customer: { id: string; email: string; name: Wrapped };
+  subject: Wrapped;
+  body: Wrapped;
+  status: "open" | "answered" | "closed";
+}
+
+/** The result of an approved reply_to_customer call. */
+export interface ReplySentOut {
+  status: "executed" | "declined" | "failed";
+  result?: { edited: boolean; sentBody: string; to: string };
 }
 
 export interface Results {
@@ -85,6 +106,7 @@ export interface Results {
   subscription(callId: string): SubscriptionOut;
   license(callId: string): LicenseOut;
   messages(callId: string): MessagesOut;
+  message(callId: string): MessageOut;
 }
 
 function results(req: ModelRequest): Results {
@@ -102,6 +124,7 @@ function results(req: ModelRequest): Results {
     subscription: (id) => get<SubscriptionOut>(id),
     license: (id) => get<LicenseOut>(id),
     messages: (id) => get<MessagesOut>(id),
+    message: (id) => get<MessageOut>(id),
   };
 }
 
@@ -120,6 +143,16 @@ export const step =
   (fn: (r: Results, req: ModelRequest) => FakeTurnSpec): FakeTurn =>
   (req) =>
     fn(results(req), req);
+
+/** The staff member's first message of the conversation, without the date line the loop adds. */
+export function firstRequest(req: ModelRequest): string {
+  for (const m of req.messages) {
+    if (m.role !== "user") continue;
+    const text = m.blocks.flatMap((b) => (b.type === "text" ? [b.text] : [])).join(" ");
+    if (text.trim()) return text.replace(/\[Today's date: [^\]]*\]/, "").trim();
+  }
+  return "";
+}
 
 /** The raw content of a call's result (errors included), for scripts that react to an error. */
 export function rawResult(req: ModelRequest, callId: string): { content: string; isError: boolean } | undefined {

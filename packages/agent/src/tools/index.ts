@@ -7,6 +7,7 @@ import {
   changeSeatsTool,
   issueCreditTool,
   refundPaymentTool,
+  replyToCustomerTool,
   revokeLicenseTool,
 } from "./guarded.js";
 import {
@@ -15,6 +16,7 @@ import {
   getLicenseTool,
   getOrderTool,
   getSubscriptionTool,
+  getSupportMessageTool,
   listOrdersTool,
   listSupportMessagesTool,
 } from "./read.js";
@@ -36,6 +38,9 @@ export const catalog: ToolDef[] = [
   cancelSubscriptionTool,
   issueCreditTool,
   changeSeatsTool,
+  // Phase 3 step 1. Appended: the catalog order is part of the prompt-cache prefix (schema.ts).
+  getSupportMessageTool,
+  replyToCustomerTool,
 ];
 
 const byName = new Map(catalog.map((t) => [t.name, t]));

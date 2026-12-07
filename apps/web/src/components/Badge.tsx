@@ -20,6 +20,9 @@ export function Badge({
 
 const STATUS_TONES: Record<string, BadgeTone> = {
   active: "ok",
+  open: "warn",
+  answered: "ok",
+  closed: "neutral",
   executed: "ok",
   finished: "ok",
   approved: "ok",

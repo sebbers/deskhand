@@ -7,6 +7,6 @@
     "emitDeclarationOnly": true,
     "types": ["node"]
   },
-  "include": ["src", "tasks", "test"],
+  "include": ["src", "tasks", "tickets", "test"],
   "references": [{ "path": "../packages/store" }, { "path": "../packages/agent" }]
 }

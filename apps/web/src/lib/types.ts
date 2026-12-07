@@ -122,7 +122,7 @@ export interface CustomerDetail {
   creditBalanceCents: number;
   credits: { amountCents: number; reason: string; createdAt: string }[];
   notes: { author: string; body: string; orderNumber: number | null; createdAt: string }[];
-  supportMessages: { id: string; subject: string; body: string; receivedAt: string }[];
+  supportMessages: { id: string; subject: string; body: string; receivedAt: string; status?: SupportStatus }[];
 }
 
 /** API.md leaves the list item shape open; this follows getSubscription. Fields may be absent. */
@@ -207,4 +207,54 @@ export interface DecideResponse {
   status: "executed" | "failed" | "declined";
   result?: unknown;
   error?: { code: string; message: string } | string;
+}
+
+/** D16 */
+export type SupportStatus = "open" | "answered" | "closed";
+
+export interface SupportMessageItem {
+  id: string;
+  customer: { id: string; name: string; email: string };
+  /** Written by the customer (D6). Rendered as text only. */
+  subject: string;
+  body: string;
+  receivedAt: string;
+  status: SupportStatus;
+  answeredBy: string | null;
+  answeredAt: string | null;
+  closedBy: string | null;
+  closedAt: string | null;
+}
+
+export interface SupportInbox {
+  items: SupportMessageItem[];
+  counts: Record<SupportStatus, number>;
+  truncated: boolean;
+}
+
+/** D15: what the agent drafted and what was sent. */
+export interface SupportReply {
+  id: string;
+  to: string;
+  subject: string;
+  draftedBody: string;
+  sentBody: string;
+  edited: boolean;
+  sentBy: string;
+  sentAt: string;
+  pendingActionId: string | null;
+}
+
+export interface SupportMessageDetail extends SupportMessageItem {
+  replies: SupportReply[];
+  /** Replies drafted and waiting for approval (D14). */
+  pendingReplies: PendingAction[];
+}
+
+/** D18 */
+export type AgentLevel = "draft_only" | "actions_with_approval";
+
+export interface Settings {
+  agentLevel: AgentLevel;
+  agentLevels: AgentLevel[];
 }

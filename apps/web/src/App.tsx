@@ -13,6 +13,7 @@ import { RunDetailPage } from "./pages/RunDetail";
 import { RunsPage } from "./pages/Runs";
 import { Shell } from "./pages/Shell";
 import { SubscriptionsPage } from "./pages/Subscriptions";
+import { SupportMessagePage, SupportPage } from "./pages/Support";
 
 export function App() {
   const session = useSession();
@@ -41,6 +42,8 @@ export function App() {
         <Route path="customers/:id" element={<CustomerDetailPage />} />
         <Route path="subscriptions" element={<SubscriptionsPage />} />
         <Route path="licenses/:idOrKey" element={<LicenseDetailPage />} />
+        <Route path="support" element={<SupportPage />} />
+        <Route path="support/:id" element={<SupportMessagePage />} />
         <Route path="approvals" element={<ApprovalsPage />} />
         <Route path="runs" element={<RunsPage />} />
         <Route path="runs/:runId" element={<RunDetailPage />} />

@@ -141,7 +141,7 @@ export async function getCustomer(ctx: StoreCtx, customerId: string) {
       .execute(),
     db
       .selectFrom("support_messages")
-      .select(["id", "subject", "body", "received_at"])
+      .select(["id", "subject", "body", "received_at", "status"])
       .where("store_id", "=", storeId)
       .where("customer_id", "=", c.id)
       .orderBy("received_at", "desc")
@@ -198,6 +198,7 @@ export async function getCustomer(ctx: StoreCtx, customerId: string) {
       subject: m.subject,
       body: m.body,
       receivedAt: iso(m.received_at),
+      status: m.status,
     })),
   };
 }
@@ -549,6 +550,8 @@ export async function listSupportMessages(ctx: StoreCtx, customerId: string | nu
       "support_messages.subject",
       "support_messages.body",
       "support_messages.received_at",
+      "support_messages.status",
+      "support_messages.answered_at",
       "customers.id as customer_id",
       "customers.name as customer_name",
       "customers.email as customer_email",
@@ -569,6 +572,9 @@ export async function listSupportMessages(ctx: StoreCtx, customerId: string | nu
       subject: m.subject,
       body: m.body,
       receivedAt: iso(m.received_at),
+      // D16
+      status: m.status,
+      answeredAt: iso(m.answered_at),
     })),
     truncated: rows.length > n,
   };

@@ -7,17 +7,21 @@ import { z } from "zod";
 import {
   CREDIT_CAP_CENTS,
   MAX_SEATS,
+  REPLY_MAX_CHARS,
   executeCancelSubscription,
   executeChangeSeats,
   executeIssueCredit,
   executeRefund,
+  executeReply,
   executeRevokeLicense,
   previewCancelSubscription,
   previewChangeSeats,
   previewIssueCredit,
   previewRefund,
+  previewReply,
   previewRevokeLicense,
 } from "@deskhand/store";
+import { untrusted } from "../types.js";
 import { cents, defineTool, reason, uuid } from "./define.js";
 
 const NEEDS_APPROVAL = "Needs staff approval: calling it proposes the action and waits for a person to approve it.";
@@ -97,4 +101,45 @@ export const changeSeatsTool = defineTool({
   }),
   preview: (ctx, input) => previewChangeSeats(ctx, input),
   run: (ctx, input) => executeChangeSeats(ctx, input),
+});
+
+/**
+ * D14: a reply to a customer is never sent by the model. Calling this shows the staff member the
+ * full text, the recipient and the message it answers; they may edit the text (D15, editableField)
+ * and approve, or decline. Approving queues one outbox email and marks the message answered (D16).
+ * Tests: packages/agent/test/support.test.ts.
+ */
+export const replyToCustomerTool = defineTool({
+  name: "reply_to_customer",
+  kind: "guarded",
+  description:
+    "Draft the reply to one open support message (messageId from get_support_message or list_support_messages). " +
+    "body is the whole email as the customer will read it: plain text, a greeting, the answer, and 'Fieldmark Type' " +
+    "as the sign-off. Every fact in it (amounts, dates, order numbers, license keys, what was done) must come from " +
+    "a tool result in this conversation; if something the customer asked for was not done, say so plainly. The " +
+    "staff member reads the draft, may edit it, and approves or declines; nothing is sent until they approve. The " +
+    "result says whether it was sent and, if they edited it, the text that was sent. A message can be answered " +
+    "once. " +
+    NEEDS_APPROVAL,
+  input: z.object({
+    messageId: uuid("Support message"),
+    body: z
+      .string()
+      .min(1)
+      .max(REPLY_MAX_CHARS)
+      .describe("The full reply text to the customer, plain text, ready to send"),
+  }),
+  editableField: "body",
+  preview: (ctx, input) => previewReply(ctx, input),
+  run: async (ctx, input) => {
+    const sent = await executeReply(ctx, {
+      messageId: input.messageId,
+      draftedBody: input.body,
+      // D15: what the approver sends; the stored draft when they changed nothing.
+      sentBody: ctx.approverEdit?.text ?? input.body,
+    });
+    // D6: the subject is "Re: " plus what the customer wrote, and this result is read by a model
+    // (the run's next turn, or the host's model after confirm_action).
+    return { ...sent, subject: untrusted(sent.subject) };
+  },
 });

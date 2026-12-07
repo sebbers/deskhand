@@ -18,6 +18,7 @@
     "db:migrate": "npm run migrate -w @deskhand/store",
     "db:seed": "npm run seed -w @deskhand/store",
     "eval": "npm run eval -w @deskhand/evals --",
+    "simulate": "npm run simulate -w @deskhand/evals --",
     "eval:compare": "npm run eval:compare -w @deskhand/evals --",
     "eval:md": "npm run eval:md -w @deskhand/evals --"
   },

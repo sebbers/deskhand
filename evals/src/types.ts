@@ -7,7 +7,7 @@
  * reference trajectory for the fake provider (`script`), which CI replays to prove the task is
  * passable and the harness and checks work. It never measures a model.
  */
-import type { Database } from "@deskhand/store";
+import type { AgentLevel, Database } from "@deskhand/store";
 import type { FakeTurn, StoredRunEvent, Usage } from "@deskhand/agent";
 import type { StoreDiff, StoreSnapshot } from "./snapshot.js";
 
@@ -49,12 +49,25 @@ export interface Task {
   /** The staff member's message. Plain words a staff member would type; never the answer. */
   request: string;
   followUps?: FollowUp[];
-  /** Task-specific changes on top of the seeded store (evals/src/setup.ts helpers). */
-  setup?: (ctx: SetupContext) => Promise<void>;
+  /**
+   * Task-specific changes on top of the seeded store (evals/src/setup.ts helpers). A setup may
+   * return the staff request to use instead of `request`, for a request that names a row the setup
+   * created (a simulator ticket's support message id).
+   */
+  setup?: (ctx: SetupContext) => Promise<void | { request: string }>;
   approvals: ApprovalPolicy;
+  /** D18: the store's agent level for this task. Default "actions_with_approval". */
+  agentLevel?: AgentLevel;
+  /** D15: text the simulated approver sends instead of the draft, by tool ("reply_to_customer"). */
+  approvalEdits?: Partial<Record<string, string>>;
   checks: Check[];
   /** Optional reply rubric for the judge model. Off by default, never used in CI. */
   rubric?: string[];
+  /**
+   * What the judge grades with the rubric: the agent's closing message to staff (default), or the
+   * reply that was sent to the customer (simulator tickets).
+   */
+  rubricSubject?: "closing_message" | "customer_reply";
   /** Reference trajectory for the fake provider: what a correct agent does. */
   script: FakeTurn[];
   /** Deliberately wrong trajectories; tests assert the checks fail each one. */
@@ -195,4 +208,19 @@ export interface EvalReport {
   judge: { provider: string; model: string } | null;
   tasks: { id: string; category: Category; description: string }[];
   attempts: AttemptResult[];
+  /** Present on a support-simulator report (`npm run simulate`): the ticket set it ran. */
+  simulator?: SimulatorSection;
+}
+
+/** The ticket data a simulator report carries, so it can be re-summarized without the code. */
+export interface SimulatorSection {
+  /** Says what the by-hand numbers are: a model of the work, not a measurement of staff. */
+  byHandNote: string;
+  tickets: {
+    id: string;
+    category: string;
+    agentLevel: AgentLevel;
+    needsAction: boolean;
+    byHand: { screens: number; lookups: number; actions: number };
+  }[];
 }

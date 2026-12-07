@@ -58,6 +58,7 @@ async function counts(db: Database) {
     "subscriptions",
     "outbox_emails",
     "idempotency_keys",
+    "support_replies",
   ] as const) {
     out[tbl] = Number((await db.selectFrom(tbl).select(db.fn.countAll().as("c")).executeTakeFirstOrThrow()).c);
   }
@@ -94,7 +95,29 @@ async function counts(db: Database) {
         .executeTakeFirstOrThrow()
     ).c,
   );
+  out.handledMessages = Number(
+    (
+      await db
+        .selectFrom("support_messages")
+        .select(db.fn.countAll().as("c"))
+        .where("status", "<>", "open")
+        .executeTakeFirstOrThrow()
+    ).c,
+  );
   return out;
+}
+
+async function openMessageId(db: Database, storeId: string, email: string) {
+  const m = await db
+    .selectFrom("support_messages")
+    .innerJoin("customers", "customers.id", "support_messages.customer_id")
+    .select("support_messages.id")
+    .where("support_messages.store_id", "=", storeId)
+    .where("customers.email", "=", email)
+    .where("support_messages.status", "=", "open")
+    .orderBy("support_messages.received_at", "desc")
+    .executeTakeFirstOrThrow();
+  return m.id;
 }
 
 beforeAll(async () => {
@@ -115,7 +138,7 @@ const tool = (name: string) => {
 const call = (name: string, input: unknown, c = ctx()) => tool(name).run(c, tool(name).input.parse(input));
 
 describe("catalog", () => {
-  it("has the 15 tools with the right kinds", () => {
+  it("has the 17 tools with the right kinds", () => {
     expect(catalog.map((d) => [d.name, d.kind])).toEqual([
       ["find_customers", "read"],
       ["get_customer", "read"],
@@ -132,6 +155,8 @@ describe("catalog", () => {
       ["cancel_subscription", "guarded"],
       ["issue_credit", "guarded"],
       ["change_seats", "guarded"],
+      ["get_support_message", "read"],
+      ["reply_to_customer", "guarded"],
     ]);
     for (const d of catalog) {
       expect(d.description.length, d.name).toBeGreaterThan(60);
@@ -245,6 +270,10 @@ describe("guarded tools", () => {
       cancel_subscription: { subscriptionId: owen.subscriptionId, when: "now" },
       issue_credit: { customerId: ada.customerId, amountCents: 500, reason: "Goodwill" },
       change_seats: { licenseId: rafael.license!.id, seats: 5 },
+      reply_to_customer: {
+        messageId: await openMessageId(t.db, mine, "ada.park@example.com"),
+        body: "Hi Ada,\n\nWe have your request about order 1042.\n\nFieldmark Type",
+      },
     };
     const before = await counts(t.db);
     for (const d of catalog.filter((x) => x.kind === "guarded")) {
@@ -284,6 +313,8 @@ describe("D13 through the tools", () => {
       cancel_subscription: { subscriptionId: otherSub.subscriptionId, when: "period_end" },
       issue_credit: { customerId: other.customerId, amountCents: 100, reason: "x" },
       change_seats: { licenseId: other.license!.id, seats: 9 },
+      get_support_message: { messageId: await openMessageId(t.db, theirs, "ada.park@example.com") },
+      reply_to_customer: { messageId: await openMessageId(t.db, theirs, "ada.park@example.com"), body: "x" },
     };
     const before = await counts(t.db);
     for (const d of catalog) {

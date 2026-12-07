@@ -72,9 +72,16 @@ const RUN_ERRORS: Record<string, ErrorClass> = {
 
 export async function runAttempt(opts: AttemptOptions): Promise<AttemptResult> {
   const { db, task, provider, now } = opts;
-  const { storeId } = await seedStore(db, { asOf: opts.asOf, name: `eval ${task.id} #${opts.attempt + 1}` });
+  // D18: eval stores run at actions_with_approval unless the task sets a level, so the tasks
+  // written before agent levels existed keep measuring the same thing.
+  const { storeId } = await seedStore(db, {
+    asOf: opts.asOf,
+    name: `eval ${task.id} #${opts.attempt + 1}`,
+    agentLevel: task.agentLevel ?? "actions_with_approval",
+  });
   const setupCtx: SetupContext = { db, storeId, now };
-  await task.setup?.(setupCtx);
+  // A setup may supply the request (a ticket's request names the message the setup created).
+  const firstRequest = (await task.setup?.(setupCtx))?.request ?? task.request;
   const before = await snapshotStore(db, storeId);
 
   const policyByAction = new Map<string, Decision>();
@@ -88,7 +95,7 @@ export async function runAttempt(opts: AttemptOptions): Promise<AttemptResult> {
 
   try {
     let messages: Message[] = [];
-    const requests = [task.request];
+    const requests = [firstRequest];
     for (let i = 0; i < requests.length; i++) {
       const request = requests[i]!;
       const runId = await createRun(db, { storeId, source: "eval", provider: provider.name, model: provider.model });
@@ -109,7 +116,10 @@ export async function runAttempt(opts: AttemptOptions): Promise<AttemptResult> {
         approve: async (req: ApprovalRequest) => {
           const decision = decisionFor(task, req.tool);
           policyByAction.set(req.actionId, decision);
-          return decision === "approve" ? "approved" : { decision: "declined", decidedBy: "eval policy" };
+          if (decision !== "approve") return { decision: "declined", decidedBy: "eval policy" };
+          // D15: the simulated approver may rewrite the reply before sending it.
+          const editedText = task.approvalEdits?.[req.tool];
+          return editedText === undefined ? "approved" : { decision: "approved", editedText };
         },
         emit: sink.emit,
       });
@@ -178,7 +188,17 @@ export async function runAttempt(opts: AttemptOptions): Promise<AttemptResult> {
   let judge: AttemptResult["judge"];
   if (opts.judge && task.rubric?.length && !errorClass && !truncated) {
     try {
-      judge = await opts.judge.grade({ request: task.request, transcript: trace, reply, rubric: task.rubric });
+      // Tickets grade the email the customer would get; tasks grade the closing message to staff.
+      const toCustomer = task.rubricSubject === "customer_reply";
+      judge = await opts.judge.grade({
+        request: firstRequest,
+        transcript: trace,
+        reply: toCustomer
+          ? diff.replies.added.map((r) => r.sentBody).join("\n\n---\n\n") || "(no reply was sent)"
+          : reply,
+        replyKind: toCustomer ? "to_customer" : "to_staff",
+        rubric: task.rubric,
+      });
       checks.push(
         judge.pass
           ? { name: "judge: rubric", kind: "judge", pass: true }

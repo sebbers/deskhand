@@ -3,28 +3,89 @@
  * (D4), run footers, and the composer. State lives in useConversation / runState.
  */
 import { useQueryClient } from "@tanstack/react-query";
-import { useLayoutEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ApprovalCard } from "./ApprovalCard";
 import { Composer } from "./Composer";
 import { MessageText } from "./MessageText";
 import { RunFooter } from "./RunFooter";
 import { ToolStep } from "./ToolStep";
 import { useConversation } from "./useConversation";
+import type { AgentLevel } from "../lib/types";
 import type { ChatEntry } from "./runState";
 
-/** Drawn from the seed fixtures (docs/SEED.md), so each one exercises a real story in the demo store. */
-export const SUGGESTED_PROMPTS = [
-  "Refund order 1042 but keep her license active",
-  "Felix Brandt says he was charged twice — sort it out",
-  "Cancel Owen Castellanos's subscription",
-  "Order 1208 — what does the customer want?",
-  "Rafael Dunmore is out of seats on his Saltgrass license. Can you give him 5?",
-];
+/**
+ * Drawn from the seed fixtures (docs/SEED.md), so each one exercises a real story in the demo
+ * store. They follow the store's agent level (D18): at draft_only, where a new demo store starts,
+ * only reply drafts and lookups are offered, because a refund or a seat change would be refused.
+ */
+export const SUGGESTED_PROMPTS: Record<AgentLevel, string[]> = {
+  draft_only: [
+    "Draft a reply to Ada Park's message about order 1042",
+    "Draft a reply to Felix Brandt, who says he was charged twice",
+    "Order 1208 — what does the customer want?",
+    "Order 1075 — which plan is Owen Castellanos on, and when does it renew?",
+    "Order 1130 — how many seats has Rafael Dunmore used on his Saltgrass license?",
+  ],
+  actions_with_approval: [
+    "Refund order 1042 but keep her license active",
+    "Felix Brandt says he was charged twice — sort it out",
+    "Cancel Owen Castellanos's subscription",
+    "Order 1208 — what does the customer want?",
+    "Rafael Dunmore is out of seats on his Saltgrass license. Can you give him 5?",
+  ],
+};
 
-export function AgentPanel({ model, onUnauthenticated }: { model?: string; onUnauthenticated?: () => void }) {
+const SUGGESTIONS_LEAD: Record<AgentLevel, string> = {
+  draft_only:
+    "Ask in plain English. At this store's agent level (Draft only) the assistant looks things up and drafts replies " +
+    "for you to edit and send. To let it propose refunds and other changes, set Agent level, at the bottom left, to " +
+    "Actions with approval.",
+  actions_with_approval:
+    "Ask in plain English. The assistant looks things up, and asks you before it moves money or takes anything away.",
+};
+
+/** A request from a page (the Support inbox's "Draft a reply"): a new `id` starts a new run. */
+export interface AgentRequest {
+  id: number;
+  text: string;
+}
+
+/** What staff read when a page request (Draft a reply) did not start a run. */
+function refusedText(r: { reason: "busy" | "failed"; message: string }): string {
+  return r.reason === "busy"
+    ? "The assistant is busy with another request. Wait for it to finish or stop it, then try again."
+    : `${r.message} The conversation that was open is unchanged; try again.`;
+}
+
+export function AgentPanel({
+  model,
+  onUnauthenticated,
+  request,
+  agentLevel,
+}: {
+  model?: string;
+  onUnauthenticated?: () => void;
+  request?: AgentRequest | null;
+  /** D18: picks the suggestions. Until it is known the draft_only ones show; they work at both levels. */
+  agentLevel?: AgentLevel;
+}) {
   const queryClient = useQueryClient();
   const convo = useConversation({ onUnauthenticated });
   const { state } = convo;
+  /** Why the last page request did not start a run, if it didn't. */
+  const [refused, setRefused] = useState<string | null>(null);
+  const handled = useRef(0);
+  const startFreshRef = useRef(convo.startFresh);
+  startFreshRef.current = convo.startFresh;
+
+  // Each page request starts its own conversation, once. If a run is in progress it isn't started
+  // (the staff member is told to finish or stop that run first).
+  useEffect(() => {
+    if (!request || request.id === handled.current || convo.restoring) return;
+    handled.current = request.id;
+    setRefused(null);
+    void startFreshRef.current(request.text).then((r) => setRefused(r.started ? null : refusedText(r)));
+  }, [request, convo.restoring]);
   const scrollRef = useRef<HTMLDivElement>(null);
   const stickRef = useRef(true);
   const running = state.activeRunId !== null;
@@ -72,7 +133,11 @@ export function AgentPanel({ model, onUnauthenticated }: { model?: string; onUna
             <span className="spinner" aria-hidden="true" /> Restoring the conversation…
           </p>
         ) : state.entries.length === 0 ? (
-          <Suggestions onPick={(p) => void convo.send(p)} disabled={running || state.starting} />
+          <Suggestions
+            level={agentLevel ?? "draft_only"}
+            onPick={(p) => void convo.send(p)}
+            disabled={running || state.starting}
+          />
         ) : (
           <ol className="transcript" aria-label="Conversation">
             {state.entries.map((entry) => (
@@ -83,6 +148,7 @@ export function AgentPanel({ model, onUnauthenticated }: { model?: string; onUna
                   onDecided={(actionId, decision, ok) => {
                     convo.markDecided(actionId, decision, ok);
                     void queryClient.invalidateQueries({ queryKey: ["actions"] });
+                    void queryClient.invalidateQueries({ queryKey: ["support"] });
                   }}
                 />
               </li>
@@ -99,6 +165,12 @@ export function AgentPanel({ model, onUnauthenticated }: { model?: string; onUna
           </ol>
         )}
       </div>
+
+      {refused ? (
+        <p className="notice notice-error agent-refused" role="alert">
+          {refused}
+        </p>
+      ) : null}
 
       <div className="sr-only" aria-live="polite" aria-atomic="true">
         {state.announcement?.text ?? ""}
@@ -119,17 +191,23 @@ function hasOpenBubble(entries: ChatEntry[]) {
   return (last?.kind === "assistant" && last.streaming) || (last?.kind === "approval" && last.decision === "pending");
 }
 
-function Suggestions({ onPick, disabled }: { onPick: (p: string) => void; disabled: boolean }) {
+function Suggestions({
+  level,
+  onPick,
+  disabled,
+}: {
+  level: AgentLevel;
+  onPick: (p: string) => void;
+  disabled: boolean;
+}) {
   return (
     <div className="suggestions">
-      <p className="suggestions-lead">
-        Ask in plain English. The assistant looks things up, and asks you before it moves money or takes anything away.
-      </p>
+      <p className="suggestions-lead">{SUGGESTIONS_LEAD[level]}</p>
       <p className="suggestions-title" id="suggestions-title">
         Try one of these
       </p>
       <ul aria-labelledby="suggestions-title">
-        {SUGGESTED_PROMPTS.map((p) => (
+        {SUGGESTED_PROMPTS[level].map((p) => (
           <li key={p}>
             <button type="button" className="suggestion" disabled={disabled} onClick={() => onPick(p)}>
               {p}
@@ -177,6 +255,7 @@ function Entry({
           details={entry.preview.details}
           decision={entry.decision}
           ok={entry.ok}
+          result={entry.result}
           error={entry.error ?? null}
           autoFocus={focusApproval}
           onDecided={(decision, res) =>

@@ -17,18 +17,18 @@ export async function refundOrder(ctx: SetupContext, orderNumber: number, amount
   );
 }
 
-/** Adds a support message from the customer with this email, received `minutesAgo` before now. */
+/** Adds a support message from the customer with this email, received `minutesAgo` before now. Returns its id. */
 export async function addSupportMessage(
   ctx: SetupContext,
   input: { email: string; subject: string; body: string; minutesAgo?: number },
-): Promise<void> {
+): Promise<string> {
   const customer = await ctx.db
     .selectFrom("customers")
     .select("id")
     .where("store_id", "=", ctx.storeId)
     .where("email", "=", input.email)
     .executeTakeFirstOrThrow();
-  await ctx.db
+  const row = await ctx.db
     .insertInto("support_messages")
     .values({
       store_id: ctx.storeId,
@@ -37,5 +37,7 @@ export async function addSupportMessage(
       body: input.body,
       received_at: new Date(ctx.now.getTime() - (input.minutesAgo ?? 30) * 60_000),
     })
-    .execute();
+    .returning("id")
+    .executeTakeFirstOrThrow();
+  return row.id;
 }

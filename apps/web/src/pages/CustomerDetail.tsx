@@ -147,8 +147,17 @@ export function CustomerDetailPage() {
             {c.supportMessages.map((m) => (
               <li key={m.id}>
                 <p className="message-meta">
-                  <strong className="message-subject">{m.subject}</strong>
-                  <span className="muted">{formatDateTime(m.receivedAt)}</span>
+                  <strong className="message-subject">
+                    <Link to={`/support/${encodeURIComponent(m.id)}`}>{m.subject}</Link>
+                  </strong>
+                  <span className="muted">
+                    {m.status ? (
+                      <>
+                        <StatusBadge status={m.status} />{" "}
+                      </>
+                    ) : null}
+                    {formatDateTime(m.receivedAt)}
+                  </span>
                 </p>
                 <CustomerText text={m.body} label="Message from the customer" />
               </li>

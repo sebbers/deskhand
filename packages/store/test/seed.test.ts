@@ -2,6 +2,8 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { sql } from "kysely";
 import { createTestDb, type TestDb } from "../src/testing.js";
 import {
+  answerOldestOpen,
+  buildSeedRows,
   FIXTURE,
   getCustomer,
   getLicense,
@@ -175,5 +177,52 @@ describe("purgeExpiredStores", () => {
     expect(left.map((s) => s.id)).toEqual([live.storeId]);
     const orphans = await t.db.selectFrom("orders").select("id").where("store_id", "=", expired.storeId).execute();
     expect(orphans).toHaveLength(0);
+  });
+});
+
+describe("the seed's one-answered-message fallback", () => {
+  const entry = (day: number, status: "open" | "closed") => {
+    const e = { received: new Date(Date.UTC(2026, 10, day)), status: status as string, answered: 0 };
+    return {
+      ...e,
+      state: e,
+      isOpen: () => e.status === "open",
+      answer: () => {
+        e.status = "answered";
+        e.answered++;
+      },
+    };
+  };
+
+  it("answers the oldest message that is still open, never a closed one", () => {
+    // The oldest message was closed without a reply: answering it would break the status constraint.
+    const history = [entry(12, "open"), entry(3, "closed"), entry(9, "open"), entry(5, "closed")];
+    expect(answerOldestOpen(history)).toBe(true);
+    expect(history.map((h) => h.state.status)).toEqual(["open", "closed", "answered", "closed"]);
+    expect(history.map((h) => h.state.answered)).toEqual([0, 0, 1, 0]);
+  });
+
+  it("does nothing when every message is closed", () => {
+    const history = [entry(3, "closed"), entry(5, "closed")];
+    expect(answerOldestOpen(history)).toBe(false);
+    expect(history.every((h) => h.state.status === "closed")).toBe(true);
+  });
+
+  it("no seeded message is both answered and closed", async () => {
+    for (const seed of [1, 2, 3, 7, 42]) {
+      const rows = buildSeedRows("00000000-0000-4000-8000-000000000000", { asOf: "2026-11-20", seed });
+      for (const m of rows.support_messages) {
+        const closed = m.closed_at != null || m.closed_by != null;
+        const answered = m.answered_at != null || m.answered_by != null;
+        expect(
+          m.status === "answered"
+            ? !closed && answered
+            : m.status === "closed"
+              ? closed && !answered
+              : !closed && !answered,
+        ).toBe(true);
+      }
+      expect(rows.support_replies.length).toBeGreaterThan(0);
+    }
   });
 });

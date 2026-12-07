@@ -12,6 +12,11 @@ the fictional type foundry **Fieldmark Type**. Every customer, name and email is
 - **Size.** 9 products, 60 customers, 220 orders (numbers 1001–1220) over the past 150 days, one payment per
   order plus duplicates, ~20 refunds, ~45 web subscriptions, ~220 licenses with activations, 6 credits,
   16 staff notes, 28 support messages. Seeding takes about 40 ms.
+- **Support inbox.** With the default seed, 7 messages are open (the fixtures' messages always are), 16 are
+  answered and 5 are closed without a reply. A random message a week old or more is answered by `staff`, with a
+  reply row that has no outbox email (history, not something this store sent); every fourth is closed instead.
+- **Agent level.** `seedStore(db, { agentLevel })` sets the store's level (D18); the default is `draft_only`.
+  The CLI takes `--agent-level actions_with_approval`.
 - **Order numbers.** Fixture orders keep the numbers below; the other orders take the remaining numbers in
   date order. So numbers are unique and roughly date-ordered; fixtures (1042 especially) are not.
 - **CLI.** `npm run db:seed [-- --seed 7 --as-of 2026-12-01]` migrates `DATABASE_URL`

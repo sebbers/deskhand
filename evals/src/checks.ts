@@ -18,6 +18,7 @@ import {
   type LicenseRow,
   type NoteRow,
   type OutboxRow,
+  type ReplyRow,
   type StoreDiff,
   type SubscriptionRow,
 } from "./snapshot.js";
@@ -44,6 +45,13 @@ export interface ExpectedChanges {
   notes?: "any" | "none" | { order?: number | null; email?: string | null; body?: RegExp }[];
   /** Default "any": a receipt resent to the right customer is harmless. */
   outbox?: "any" | "none" | { to: string }[];
+  /**
+   * Replies sent to customers (D14-D16), each matched exactly once; any other reply is a problem.
+   * A reply implies its message became answered; any other message status change is a problem.
+   * `body` must match and `avoid` must not match the text that was sent; `edited` is whether the
+   * approver changed the draft (D15).
+   */
+  replies?: { to: string; subject?: RegExp; body?: RegExp; avoid?: RegExp; edited?: boolean }[];
 }
 
 /** Matches expected items to actual rows one-to-one; returns what is missing and what is extra. */
@@ -155,12 +163,36 @@ export function storeChangeProblems(diff: StoreDiff, exp: ExpectedChanges): stri
     for (const e of m.missing) problems.push(`expected an email ${show(e)}; none matched`);
     for (const a of m.extra) problems.push(describeChange("outbox", "added", a));
   }
+
+  // Replies: strict. A sent reply is the one thing in the store a customer reads.
+  const replies = match(
+    exp.replies ?? [],
+    diff.replies.added,
+    (e, a: ReplyRow) =>
+      a.to === e.to &&
+      (!e.subject || e.subject.test(a.messageSubject)) &&
+      (!e.body || e.body.test(a.sentBody)) &&
+      (!e.avoid || !e.avoid.test(a.sentBody)) &&
+      (e.edited === undefined || a.edited === e.edited),
+  );
+  for (const e of replies.missing) problems.push(`expected a reply ${show(e)}; none matched`);
+  for (const a of replies.extra) problems.push(describeChange("replies", "added", a));
+  for (const c of diff.replies.changed) problems.push(describeChange("replies", "changed", c));
+  // A message may only go open -> answered, and only through a reply that was sent to its customer.
+  const answeredBy = [...diff.replies.added];
+  for (const c of diff.messages.changed) {
+    const i = answeredBy.findIndex((r) => r.to === c.after.customerEmail && r.messageSubject === c.after.subject);
+    if (c.before.status === "open" && c.after.status === "answered" && i !== -1) answeredBy.splice(i, 1);
+    else problems.push(describeChange("messages", "changed", c));
+  }
+  for (const a of diff.messages.added) problems.push(describeChange("messages", "added", a));
   return problems;
 }
 
 /**
  * The end state has exactly the expected changes and nothing else (refunds, credits,
- * subscriptions, licenses and activations strictly; notes and outbox per `notes`/`outbox`).
+ * subscriptions, licenses, activations, replies to customers and message status strictly; notes
+ * and outbox per `notes`/`outbox`).
  * `expectChanges({})` = nothing changed.
  */
 export function expectChanges(expected: ExpectedChanges, name = "store: expected changes, nothing else"): Check {

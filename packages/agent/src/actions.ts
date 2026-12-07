@@ -7,6 +7,9 @@
  * - decideAction moves pending -> approved|declined in one conditional UPDATE, so a second decision
  *   is a conflict and an approval executes at most once. On approval it runs the tool with the
  *   STORED input (re-validated), never input from the caller, with idempotency key = action id (D3).
+ * - D15: a tool may name one `editableField`. The approver (never the model) can replace that text
+ *   when approving: the edit is validated against the tool's schema before the action is decided,
+ *   the stored input stays the agent's draft, and the tool receives the edit as ctx.approverEdit.
  * - Expired actions can't be approved or declined; trying marks them expired.
  * - Nothing the model can call reaches decideAction or confirmAction: the loop calls decideAction
  *   only after its approve() callback (a person) answers (D4).
@@ -90,6 +93,11 @@ export interface DecideActionInput {
   /** The store's clock: expiry check and ToolContext.now. */
   now: Date;
   actor?: ToolContext["actor"];
+  /**
+   * D15: the approver's text for the tool's editableField (the reply body). Only with "approved",
+   * and only for a tool that has an editableField; anything else is `invalid` and decides nothing.
+   */
+  editedText?: string | null;
 }
 
 export interface DecideResult {
@@ -106,6 +114,8 @@ export interface DecideResult {
  * An unexpected error from the tool marks the action failed and is rethrown.
  */
 export async function decideAction(db: Database, input: DecideActionInput): Promise<DecideResult> {
+  // D15: check the edit before deciding, so a bad edit leaves the action pending for another try.
+  const edit = await approverEdit(db, input);
   const action = await transitionPendingAction(db, {
     storeId: input.storeId,
     actionId: input.actionId,
@@ -123,10 +133,38 @@ export async function decideAction(db: Database, input: DecideActionInput): Prom
     throw new StoreError("conflict", `this action was already ${current.status}`, { status: current.status });
   }
   if (input.decision === "declined") return { actionId: action.id, status: "declined" };
-  return execute(db, action, input);
+  return execute(db, action, input, edit);
 }
 
-async function execute(db: Database, action: PendingAction, input: DecideActionInput): Promise<DecideResult> {
+/**
+ * D15: the validated edit, or null when the approver changed nothing. Throws StoreError("invalid")
+ * for an edit on a decline, on a tool with no editable text, or one the tool's schema rejects.
+ * Test: test/support.test.ts ("edit before send").
+ */
+async function approverEdit(db: Database, input: DecideActionInput): Promise<{ text: string } | null> {
+  if (input.editedText === undefined || input.editedText === null) return null;
+  if (input.decision !== "approved") throw new StoreError("invalid", "edited text can only be sent with an approval");
+  const action = await getPendingAction(db, input.storeId, input.actionId);
+  if (!action) throw new StoreError("not_found", "action not found");
+  const tool = input.tools.find((t) => t.name === action.tool);
+  const field = tool?.editableField;
+  if (!tool || !field) throw new StoreError("invalid", `${action.tool} has no text that can be edited`);
+  const stored = (action.input ?? {}) as Record<string, unknown>;
+  const text = input.editedText.trim();
+  if (!text) throw new StoreError("invalid", "the edited text must not be empty");
+  const parsed = tool.input.safeParse({ ...stored, [field]: text });
+  if (!parsed.success) {
+    throw new StoreError("invalid", `the edited text isn't valid: ${parsed.error.issues[0]?.message ?? "invalid"}`);
+  }
+  return typeof stored[field] === "string" && stored[field].trim() === text ? null : { text };
+}
+
+async function execute(
+  db: Database,
+  action: PendingAction,
+  input: DecideActionInput,
+  edit: { text: string } | null,
+): Promise<DecideResult> {
   const fail = async (error: { code: string; message: string }): Promise<DecideResult> => {
     await recordActionOutcome(db, { actionId: action.id, status: "failed", result: { error } });
     return { actionId: action.id, status: "failed", error };
@@ -146,6 +184,7 @@ async function execute(db: Database, action: PendingAction, input: DecideActionI
     idempotencyKey: action.id,
     pendingActionId: action.id,
     actor: input.actor ?? (action.source === "mcp" ? "mcp" : "staff"),
+    approverEdit: edit,
   };
   let result: unknown;
   try {

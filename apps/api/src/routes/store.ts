@@ -2,16 +2,26 @@
  * Read-only admin pages (docs/API.md "Store data"). Every call goes through a store service with
  * the session's storeId (D13): an id from another store is 404. Customer-written text is returned
  * raw; the web app renders it as text.
+ *
+ * Phase 3 step 1 adds the support inbox (message status D16, replies D14/D15) and the store's
+ * agent level (D18). Closing a message and changing the level are staff actions through this API;
+ * no agent tool can do either. Tests: apps/api/test/support.test.ts.
  */
+import { listPendingActions } from "@deskhand/agent";
 import {
+  AGENT_LEVELS,
+  closeSupportMessage,
+  getAgentLevel,
   getCustomer,
   getLicense,
   getOrder,
+  getSupportMessage,
   isUuid,
   listCustomersPage,
   listOrdersPage,
   listSubscriptionsPage,
-  listSupportMessages,
+  listSupportInbox,
+  setAgentLevel,
   type StoreCtx,
 } from "@deskhand/store";
 import type { FastifyInstance, FastifyRequest } from "fastify";
@@ -19,6 +29,7 @@ import { z } from "zod";
 import { currentSession } from "../auth.js";
 import type { AppContext } from "../context.js";
 import { notFound, parse } from "../errors.js";
+import { actionView } from "./actions.js";
 
 const limit = z.coerce.number().int().min(1).max(100).optional();
 const text = z.string().max(200).optional();
@@ -71,11 +82,55 @@ export function storeRoutes(ctx: AppContext) {
 
     app.get("/api/support-messages", async (request) => {
       const q = parse(
-        z.object({ customerId: text, limit: z.coerce.number().int().min(1).max(20).optional() }),
+        z.object({ customerId: text, status: z.enum(["open", "answered", "closed"]).optional(), limit }),
         request.query,
       );
-      const r = await listSupportMessages(storeCtx(request), q.customerId || null, q.limit ?? 20);
-      return { items: r.items, truncated: r.truncated };
+      return listSupportInbox(storeCtx(request), {
+        customerId: q.customerId || null,
+        status: q.status ?? null,
+        limit: q.limit ?? 50,
+      });
+    });
+
+    // One message with its status (D16), the replies sent (drafted and sent text, D15) and any
+    // reply still waiting for approval (D14), so the inbox can show the card next to the message.
+    app.get("/api/support-messages/:id", async (request) => {
+      const p = parse(id, request.params);
+      const sctx = storeCtx(request);
+      const message = await getSupportMessage(sctx, p.id);
+      const pending = await listPendingActions(ctx.db, sctx.storeId, { status: "pending", order: "desc" });
+      // The model's input may spell the uuid in upper case (z.uuid() accepts it); the preview's
+      // details carry the id as the database has it, so match on that.
+      const answers = (a: (typeof pending)[number]) => {
+        const fromPreview = (a.details as { messageId?: unknown } | null)?.messageId;
+        const fromInput = (a.input as { messageId?: unknown } | null)?.messageId;
+        const id = typeof fromPreview === "string" ? fromPreview : fromInput;
+        return typeof id === "string" && id.toLowerCase() === message.id.toLowerCase();
+      };
+      const pendingReplies = pending
+        .filter((a) => a.tool === "reply_to_customer" && answers(a))
+        .map((a) => actionView(a, sctx.now))
+        .filter((a) => a.status === "pending");
+      return { ...message, pendingReplies };
+    });
+
+    // D16: close without a reply. Only an open message can be closed.
+    app.post("/api/support-messages/:id/close", async (request) => {
+      const p = parse(id, request.params);
+      return closeSupportMessage(
+        { ...storeCtx(request), idempotencyKey: `close-support-message:${p.id}`, actor: "staff" },
+        { messageId: p.id },
+      );
+    });
+
+    // D18: the store's agent level.
+    app.get("/api/settings", async (request) => {
+      return { agentLevel: await getAgentLevel(storeCtx(request)), agentLevels: AGENT_LEVELS };
+    });
+
+    app.post("/api/settings/agent-level", async (request) => {
+      const body = parse(z.object({ agentLevel: z.enum(["draft_only", "actions_with_approval"]) }), request.body ?? {});
+      return setAgentLevel(storeCtx(request), body.agentLevel);
     });
   };
 }

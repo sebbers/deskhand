@@ -8,6 +8,7 @@
  */
 import { StoreError, type Database } from "@deskhand/store";
 import { createPendingAction, decideAction, getPendingAction, type DecideResult } from "./actions.js";
+import { agentLevelRefusal } from "./level.js";
 import { ProviderError, UnpricedModelError } from "./errors.js";
 import { addUsage, ZERO_USAGE } from "./pricing.js";
 import { dateContext, SYSTEM_PROMPT } from "./prompt.js";
@@ -24,7 +25,15 @@ export interface ApprovalRequest {
   expiresAt: Date;
 }
 
-export type ApprovalAnswer = "approved" | "declined" | { decision: "approved" | "declined"; decidedBy?: string };
+export type ApprovalAnswer =
+  | "approved"
+  | "declined"
+  | {
+      decision: "approved" | "declined";
+      decidedBy?: string;
+      /** D15: the approver's replacement for the tool's editable text (see decideAction). */
+      editedText?: string | null;
+    };
 
 export type BudgetDecision = { allowed: true } | { allowed: false; message?: string };
 
@@ -300,6 +309,10 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunResult> {
     };
 
     try {
+      // D18: at draft_only, writes and guarded tools other than reply_to_customer are refused here,
+      // before anything runs or is proposed. Test: test/support.test.ts ("agent level").
+      const refusal = await agentLevelRefusal(db, storeId, tool);
+      if (refusal) return await fail(refusal.code, refusal.message, { agentLevel: refusal.level });
       if (tool.kind !== "guarded") {
         const result = await tool.run(ctx, parsed.data);
         return done({ type: "tool_result", id: call.id, content: json(result), isError: false }, { ok: true, result });
@@ -348,8 +361,10 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunResult> {
     });
     const decision = typeof answer === "string" ? answer : answer.decision;
     const decidedBy = (typeof answer === "string" ? undefined : answer.decidedBy) ?? "staff";
+    const editedText = typeof answer === "string" ? undefined : answer.editedText;
 
     let outcome: DecideResult | { status: "expired" };
+    let rejectedEdit: string | null = null;
     try {
       outcome = await decideAction(db, {
         storeId,
@@ -358,11 +373,33 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunResult> {
         decidedBy,
         tools: opts.tools,
         now: clock(),
+        editedText,
       });
     } catch (err) {
-      if (!(err instanceof StoreError) || err.code !== "conflict") throw err;
-      // Decided elsewhere (e.g. directly through the API) or expired: report what actually happened.
-      outcome = await currentOutcome(action.id);
+      if (!(err instanceof StoreError) || (err.code !== "conflict" && err.code !== "invalid")) throw err;
+      if (err.code === "invalid") {
+        // D15: the approver's edit was rejected and decided nothing. This answer is the only one the
+        // run gets, so the action must not stay pending (it could be approved later from the
+        // Approvals page while the model believes the call failed). Decline it: sending the draft
+        // instead would send text the approver chose to replace.
+        rejectedEdit = err.message;
+        try {
+          outcome = await decideAction(db, {
+            storeId,
+            actionId: action.id,
+            decision: "declined",
+            decidedBy,
+            tools: opts.tools,
+            now: clock(),
+          });
+        } catch (again) {
+          if (!(again instanceof StoreError) || again.code !== "conflict") throw again;
+          outcome = await currentOutcome(action.id);
+        }
+      } else {
+        // Decided elsewhere (e.g. directly through the API) or expired: report what actually happened.
+        outcome = await currentOutcome(action.id);
+      }
     }
 
     if (outcome.status === "expired") {
@@ -377,7 +414,9 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunResult> {
           id: call.id,
           content: json({
             status: "declined",
-            message: "The staff member declined this action. It was not carried out.",
+            message: rejectedEdit
+              ? `The approver's edited text was rejected (${rejectedEdit}), so this action was declined. Nothing was sent or changed. Tell the staff member; they can ask for the draft again.`
+              : "The staff member declined this action. It was not carried out.",
           }),
           isError: false,
         },

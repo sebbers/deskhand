@@ -31,6 +31,11 @@ export interface ToolContext {
   actor: "agent" | "staff" | "mcp";
   /** Set when an approved pending action executes, so refunds and credits link back to it (D4). */
   pendingActionId?: string | null;
+  /**
+   * D15: set when the approver changed the text of the tool's `editableField` on the approval card.
+   * `input` is still the stored draft; the tool sends `approverEdit.text` and records both.
+   */
+  approverEdit?: { text: string } | null;
 }
 
 /** What a guarded tool shows on the approval card before anything happens. */
@@ -52,6 +57,12 @@ export interface ToolDef<I extends z.ZodObject = z.ZodObject> {
    * Throws StoreError when it can't (refund over the remaining amount, license already revoked).
    */
   preview?: (ctx: ToolContext, input: z.infer<I>) => Promise<ActionPreview>;
+  /**
+   * Guarded tools only (D15): the one string input field a person may rewrite on the approval card
+   * before approving ("body" for reply_to_customer). Tools without it execute exactly the stored
+   * input (D4). The edit comes from the approver, never from the model.
+   */
+  editableField?: string;
   /** Does the work. Results are JSON. Customer-written text is wrapped with `untrusted()` (D6). */
   run: (ctx: ToolContext, input: z.infer<I>) => Promise<unknown>;
 }
