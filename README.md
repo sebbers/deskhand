@@ -16,6 +16,10 @@ recorded in rehearsal mode too: it shows the scripted provider, not a real model
 Built by coding agents (Claude Code) and checked by its test suite and eval harness. The requirements it was
 built against are in [docs/SPEC.md](docs/SPEC.md) (D1–D18); code comments cite the requirement they enforce.
 
+## Why this exists
+
+The store side is built from scratch, based on problems I've solved at work: at Digital Anarchy I built the admin dashboards the operations, accounting and support teams use to manage orders, refunds and licenses, on Node.js, Express and MongoDB, and Deskhand was a chance to build that ground again on Fastify and PostgreSQL. The support agent, its MCP server and eval suite, and the A/B experiments module are different: I haven't run any of them in production, and I built them to go deeper on LLM agents with human approval, model evaluation and experiment statistics.
+
 ## What's in it
 
 - **Agent loop on the raw model APIs**, not a framework: one tool catalog (17 tools: 8 read, 3 write,
