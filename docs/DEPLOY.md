@@ -92,7 +92,7 @@ Set in `fly.toml` (not secret):
 | `DESKHAND_PROVIDER` | `fake` | Rehearsal mode. |
 | `TRUST_PROXY` | `true` | Fly terminates TLS; the server reads `X-Forwarded-Proto` to know the request was https. |
 | `CLIENT_IP_HEADER` | `fly-client-ip` | The visitor's address for the demo-store quota. Fly sets this header itself. `X-Forwarded-For` is not used for the quota because a client can add to it. |
-| `MIGRATE_ON_START` | `false` | The release command has migrated; a waking machine skips it. |
+| `MIGRATE_ON_START` | `true` | No release command (the Free plan allows 3 Machines); the server migrates on boot under an advisory lock. |
 | `MAX_LIVE_DEMO_STORES` | `300` | See "Storage". |
 
 Set as secrets: `DATABASE_URL`, and `MIGRATE_DATABASE_URL` only if you use two URLs (below).
