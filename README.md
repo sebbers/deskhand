@@ -39,6 +39,25 @@ built against are in [docs/SPEC.md](docs/SPEC.md) (D1–D18); code comments cite
 - **Isolated stores.** Every row carries a `store_id`; each demo visitor and each eval task gets a freshly
   seeded store (D13).
 
+## Experiments
+
+The storefront preview runs an A/B test, `pricing-page-layout`: font cards (control) against a comparison
+table with the three-seat family marked "Pick for teams". Conversion is a completed order. Design and trade-offs:
+[docs/EXPERIMENTS.md](docs/EXPERIMENTS.md) (D19).
+
+- **Deterministic assignment.** The variant is a sha256 hash of the experiment key and the visitor id, with a
+  separate hash for the traffic share, so raising the share never moves anyone already in. A kill switch shows
+  everyone the control.
+- **Counted once.** A visitor's first exposure is stored once and is sticky; their first order afterwards is the
+  conversion, credited to the exposed variant in the order's own transaction.
+- **An honest readout.** Per variant: visitors, orders, conversion rate, revenue. Against the control: absolute
+  and relative lift with 95% intervals and a p-value (two-proportion z-test), a sample-ratio-mismatch check, and
+  "Not significant yet" or "Not enough data yet" in words when that's the case. The statistics are tested
+  against table and scipy values.
+- **Simulated traffic.** Demo stores start with 8,000 simulated visitors (marked as such, no orders), so the
+  readout has numbers; `npm run experiments:simulate -- --store <id>` adds more. Orders placed on the
+  Storefront page count on top.
+
 ## Evals
 
 34 tasks in 7 categories: lookups, single actions, multi-step requests, store-policy calls, ambiguous
@@ -70,14 +89,14 @@ runs cost money and are made with your own key, `npm run eval -- --provider anth
 
 | Path | What |
 |---|---|
-| `packages/store` | Postgres schema, migrations, store services, deterministic seed |
+| `packages/store` | Postgres schema, migrations, store services, deterministic seed, experiments and their statistics |
 | `packages/agent` | Tool catalog, providers (Anthropic, OpenAI, fake), loop, approvals, traces, budget |
 | `apps/api` | Fastify API: runs over SSE, approvals, demo sessions, MCP server (HTTP and stdio) |
 | `apps/web` | React admin with the agent panel, approval cards and trace viewer |
 | `evals` | Tasks, runner, checks, reports |
 | `Dockerfile`, `fly.toml` | One-service deployment (API serving the web build); steps in `docs/DEPLOY.md` |
 
-TypeScript throughout, Postgres 17, 439 tests (`npm test`), CI on every push.
+TypeScript throughout, Postgres 17, 476 tests (`npm test`), CI on every push.
 
 ## Run it locally
 
