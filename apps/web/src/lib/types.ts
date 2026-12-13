@@ -304,3 +304,78 @@ export interface Settings {
   agentLevel: AgentLevel;
   agentLevels: AgentLevel[];
 }
+
+// ------------------------------------------------------------------ experiments (D19)
+
+export interface ExperimentVariant {
+  key: string;
+  name: string;
+  weight: number;
+}
+
+export interface ExperimentVariantStats extends ExperimentVariant {
+  exposures: number;
+  conversions: number;
+  conversionRate: number | null;
+  revenueCents: number;
+  simulatedExposures: number;
+}
+
+export interface ProportionComparison {
+  controlRate: number;
+  treatmentRate: number;
+  absoluteLift: number;
+  absoluteCi: [number, number];
+  relativeLift: number | null;
+  relativeCi: [number, number] | null;
+  z: number | null;
+  pValue: number | null;
+  significant: boolean;
+}
+
+export type ExperimentVerdict = "not_enough_data" | "not_significant" | "better" | "worse";
+
+export interface ExperimentReadout {
+  experiment: {
+    id: string;
+    key: string;
+    name: string;
+    description: string;
+    surface: string;
+    status: "running" | "stopped";
+    trafficPercent: number;
+    variants: ExperimentVariant[];
+    startedAt: string;
+    stoppedAt: string | null;
+  };
+  variants: ExperimentVariantStats[];
+  comparisons: { variant: string; verdict: ExperimentVerdict; stats: ProportionComparison | null; summary: string }[];
+  srm: { chiSquare: number; df: number; pValue: number; mismatch: boolean; expected: number[] } | null;
+  totals: { exposures: number; conversions: number; simulatedExposures: number };
+  headline: string;
+}
+
+export interface StorefrontProduct {
+  sku: string;
+  name: string;
+  kind: "desktop_license" | "webfont_subscription";
+  priceCents: number;
+  seats: number;
+}
+
+export interface StorefrontVisit {
+  products: StorefrontProduct[];
+  assignments: Record<
+    string,
+    { experiment: string; variant: string; inExperiment: boolean; reason: string; firstExposure: boolean }
+  >;
+}
+
+export interface CheckoutResult {
+  orderId: string;
+  orderNumber: number;
+  totalCents: number;
+  licenseKey: string | null;
+  subscriptionId: string | null;
+  countedIn: string[];
+}

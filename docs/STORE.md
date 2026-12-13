@@ -57,3 +57,21 @@ don't build SQL.
   seed wrote as history).
 - `stores.agent_level` (`draft_only` | `actions_with_approval`). The column default is `draft_only`. Stores that
   existed when the migration ran keep `actions_with_approval`, which is how they behaved before it.
+
+## Experiments (migration 0004, D19)
+
+`services/experiments.ts`, `services/experiment-stats.ts`, `services/storefront.ts`; design in `docs/EXPERIMENTS.md`.
+
+| Function | Notes |
+| --- | --- |
+| `assignVariant(experiment, unitId)` | pure: `sha256(key:traffic:unit)` decides taking part, `sha256(key:variant:unit)` picks by weight; stopped → control |
+| `defineExperiment(ctx, { key, name, surface, trafficPercent, variants })` | 2–5 variants, integer weights summing to 100, first is the control; a key used twice is `invalid` |
+| `listExperiments(ctx)` / `getExperiment(ctx, key)` | |
+| `setExperimentSettings(ctx, key, { status?, trafficPercent? })` | the kill switch and traffic share; a plain setting like the agent level, no idempotency key |
+| `exposeUnit(ctx, { surface, unitId })` | every experiment on the surface: the variant to render, storing the first exposure once (sticky) |
+| `recordOrderConversion(trx, { storeId, unitId, orderId, valueCents, now })` | in the order's transaction: one conversion per exposed unit per running experiment |
+| `getExperimentReadout(ctx, key)` | per-variant counts, rate and revenue; each variant against the control (`compareProportions`); SRM (`sampleRatioMismatch`); a headline |
+| `listStorefrontProducts(ctx)` / `placeStorefrontOrder(wctx, { sku, customerName, customerEmail, unitId })` | a simulated purchase (D3): customer by email, order, payment, license or subscription, then the conversion |
+
+Tables: `experiments` (`unique (store_id, key)`), `experiment_exposures` (primary key `(experiment_id, unit_id)`),
+`experiment_conversions` (same primary key, foreign key to the exposure; `order_id` null for simulated rows).

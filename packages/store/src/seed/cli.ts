@@ -2,7 +2,7 @@
  * npm run db:seed [-- --seed 7 --as-of 2026-12-01 --agent-level actions_with_approval]
  * Migrates DATABASE_URL (default postgres://localhost:5434/deskhand), seeds one Fieldmark Type
  * store as of today (UTC) and prints its id. The store starts at agent level draft_only (D18)
- * unless --agent-level says otherwise.
+ * unless --agent-level says otherwise. It gets the pricing-page experiment with simulated traffic (D19).
  */
 import { parseArgs } from "node:util";
 import { createDb, createPool } from "../database.js";
@@ -35,6 +35,7 @@ try {
     seed,
     ...(values.name ? { name: values.name } : {}),
     ...(agentLevel ? { agentLevel } : {}),
+    experiment: true,
   });
   console.log(storeId);
 } finally {

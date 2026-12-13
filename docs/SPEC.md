@@ -104,6 +104,17 @@ in the seed data is invented.
   prompts follow the level. A refused call shows staff which setting allows it. The level is checked in one
   place for the loop and the MCP server, on every call. Staff change it in the UI; no tool can.
 
+- **D19 Experiments are deterministic and count each visitor once.** A storefront visitor's
+  variant is a pure function of the experiment key and the visitor id (sha256), with a separate
+  hash for the traffic share, so the same visitor always sees the same variant and raising the
+  share never moves anyone already in. A visitor's first exposure is stored once and is sticky;
+  a conversion is that visitor's first completed order afterwards, counted once and credited to
+  the exposed variant, in the order's own transaction. Stopping an experiment (the kill switch)
+  shows everyone the control and records nothing new. The readout reports per-variant exposures,
+  conversions and rate, absolute and relative lift with a 95% interval, and a sample-ratio check,
+  and says "not significant yet" or "not enough data yet" when that is the case. Staff change an
+  experiment through the API; no agent tool can. Design: `docs/EXPERIMENTS.md`.
+
 ## Store rules (also given to the agent as policy)
 
 - Refunds: full refund on request within 30 days of the order. After 30 days, refunds are an

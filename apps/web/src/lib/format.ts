@@ -133,3 +133,15 @@ export function prettyJson(value: unknown): string {
 export function totalTokens(u: { inputTokens: number; outputTokens: number } | null | undefined): number {
   return u ? u.inputTokens + u.outputTokens : 0;
 }
+
+/**
+ * A rate or statistic with a fixed number of decimals: formatDecimal(1.5, 2) -> "1.50". Not for
+ * money, which is integer cents and goes through formatCents (D1).
+ */
+export function formatDecimal(x: number, digits: number): string {
+  return new Intl.NumberFormat("en-US", {
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits,
+    useGrouping: false,
+  }).format(x);
+}

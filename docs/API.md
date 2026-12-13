@@ -99,6 +99,20 @@ A waiting run resumes when its action is decided; the SSE stream emits `approval
 - The store's agent level applies (D18): at `draft_only`, a write or guarded tool other than `reply_to_customer`
   returns an `agent_level` tool error and creates no pending action.
 
+## Experiments and the storefront preview (D19)
+
+- `GET /api/experiments` → `{ items: Readout[] }`; `GET /api/experiments/:key` → one `Readout`:
+  `{ experiment, variants: [{ key, name, weight, exposures, conversions, conversionRate, revenueCents,
+  simulatedExposures }], comparisons: [{ variant, verdict, stats, summary }], srm, totals, headline }`. `verdict` is
+  `not_enough_data` | `not_significant` | `better` | `worse`; `stats` has `absoluteLift`, `absoluteCi`,
+  `relativeLift`, `relativeCi`, `z`, `pValue`, `significant` (null below 100 visitors or 5 orders per variant).
+- `POST /api/experiments/:key/settings { status?: "running" | "stopped", trafficPercent?: 0-100 }` → the readout.
+- `POST /api/storefront/visit { unitId, surface: "pricing_page" }` → `{ products, assignments: { [key]: { variant,
+  inExperiment, reason, firstExposure } } }`; records the visitor's first exposure.
+- `POST /api/storefront/checkout { unitId, sku, customerName, customerEmail, idempotencyKey }` → 201 `{ orderId,
+  orderNumber, totalCents, licenseKey, subscriptionId, countedIn }`. Payment is simulated. Replaying the key returns
+  the first result (D3).
+
 ## Health
 
 - `GET /api/health` → `{ ok: true }`

@@ -9,3 +9,6 @@ export * from "./credits.js";
 export * from "./notes.js";
 export * from "./support.js";
 export * from "./admin.js";
+export * from "./experiment-stats.js";
+export * from "./experiments.js";
+export * from "./storefront.js";

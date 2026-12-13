@@ -9,7 +9,8 @@
   },
   "scripts": {
     "migrate": "tsx src/migrate.ts",
-    "seed": "tsx src/seed/cli.ts"
+    "seed": "tsx src/seed/cli.ts",
+    "experiments:simulate": "tsx src/seed/simulate-cli.ts"
   },
   "dependencies": {
     "kysely": "^0.29",

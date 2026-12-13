@@ -21,6 +21,9 @@ import type {
   SupportStatus,
   AgentLevel,
   TourState,
+  CheckoutResult,
+  ExperimentReadout,
+  StorefrontVisit,
 } from "./types";
 
 export type ErrorCode =
@@ -148,6 +151,15 @@ export const api = {
   tour: () => request<TourState>("GET", "/api/tour"),
   setAgentLevel: (agentLevel: AgentLevel) =>
     request<{ agentLevel: AgentLevel }>("POST", "/api/settings/agent-level", { agentLevel }),
+
+  // D19 experiments and the storefront preview they run on.
+  experiments: () => request<{ items: ExperimentReadout[] }>("GET", "/api/experiments"),
+  setExperiment: (key: string, settings: { status?: "running" | "stopped"; trafficPercent?: number }) =>
+    request<ExperimentReadout>("POST", `/api/experiments/${enc(key)}/settings`, settings),
+  storefrontVisit: (unitId: string) =>
+    request<StorefrontVisit>("POST", "/api/storefront/visit", { unitId, surface: "pricing_page" }),
+  checkout: (p: { unitId: string; sku: string; customerName: string; customerEmail: string; idempotencyKey: string }) =>
+    request<CheckoutResult>("POST", "/api/storefront/checkout", p),
 };
 
 export type Api = typeof api;

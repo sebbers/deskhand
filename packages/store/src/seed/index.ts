@@ -13,6 +13,7 @@ import type { Database } from "../database.js";
 import type { AgentLevel, DB } from "../types.js";
 import { addDays, DAY_MS, isoDate } from "../services/context.js";
 import { proration } from "../services/policy.js";
+import { seedDemoExperiment } from "./experiments.js";
 import {
   FIXTURE_CREDITS,
   FIXTURE_CUSTOMERS,
@@ -23,6 +24,7 @@ import {
 } from "./fixtures.js";
 
 export * from "./fixtures.js";
+export * from "./experiments.js";
 
 export interface SeedOptions {
   name?: string;
@@ -36,6 +38,11 @@ export interface SeedOptions {
    * replies. Eval tasks and tests that exercise refunds etc. pass "actions_with_approval".
    */
   agentLevel?: AgentLevel;
+  /**
+   * D19. Adds the pricing-page experiment with simulated traffic (seed/experiments.ts). On for demo
+   * stores and `npm run db:seed`; off by default, so eval and test stores stay as they were.
+   */
+  experiment?: boolean;
 }
 
 export const SEED_ORDER_COUNT = 220;
@@ -837,6 +844,7 @@ export async function seedStore(db: Database, opts: SeedOptions): Promise<{ stor
           .execute();
       }
     }
+    if (opts.experiment) await seedDemoExperiment(trx, store.id, new Date(anchorOf(opts.asOf)));
     return { storeId: store.id };
   });
 }
