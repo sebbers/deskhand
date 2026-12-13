@@ -53,6 +53,8 @@ const NAV = [
   { to: "/subscriptions", label: "Subscriptions", icon: "subscriptions" },
   { to: "/approvals", label: "Approvals", icon: "approvals" },
   { to: "/runs", label: "Runs", icon: "runs" },
+  { to: "/storefront", label: "Storefront", icon: "storefront" },
+  { to: "/experiments", label: "Experiments", icon: "experiments" },
 ] as const;
 
 /** Rail icons: decoration beside the label, hidden from assistive technology. */
@@ -63,6 +65,8 @@ const ICONS: Record<(typeof NAV)[number]["icon"], string> = {
   subscriptions: "M4 12a8 8 0 0 1 14-5.300L20 9M20 4v5h-5M20 12a8 8 0 0 1-14 5.300L4 15M4 20v-5h5",
   approvals: "M12 3l8 3v6c0 4.500-3.200 7.800-8 9-4.800-1.200-8-4.500-8-9V6zM8.500 12l2.500 2.500 4.500-5",
   runs: "M4 6h10M4 12h16M4 18h7M18 4v4M15 16v4",
+  storefront: "M4 9l1.500-5h13L20 9M4 9h16M4 9v11h16V9M9 20v-6h6v6",
+  experiments: "M9 3h6M10 3v6l-5 9a2 2 0 0 0 1.700 3h10.600a2 2 0 0 0 1.700-3l-5-9V3M7.500 14h9",
 };
 
 function NavIcon({ name }: { name: keyof typeof ICONS }) {

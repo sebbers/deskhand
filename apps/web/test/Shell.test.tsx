@@ -126,11 +126,21 @@ describe("Shell layout", () => {
       within(rail)
         .getAllByRole("link")
         .map((a) => a.getAttribute("href")),
-      // The brand mark first (back to the first screen), then the six sections.
-    ).toEqual(["/about", "/support", "/orders", "/customers", "/subscriptions", "/approvals", "/runs"]);
+      // The brand mark first (back to the first screen), then the eight sections.
+    ).toEqual([
+      "/about",
+      "/support",
+      "/orders",
+      "/customers",
+      "/subscriptions",
+      "/approvals",
+      "/runs",
+      "/storefront",
+      "/experiments",
+    ]);
     // Icons are decoration: each link is named by its label.
     expect(within(rail).getByRole("link", { name: /^Orders/ })).toHaveAttribute("aria-current", "page");
-    expect(rail.querySelectorAll("svg[aria-hidden='true']")).toHaveLength(6);
+    expect(rail.querySelectorAll("svg[aria-hidden='true']")).toHaveLength(8);
     expect(await within(rail).findByLabelText("1 open")).toBeInTheDocument();
     expect(await within(rail).findByLabelText("1 pending")).toBeInTheDocument();
   });

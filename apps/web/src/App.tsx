@@ -5,6 +5,7 @@ import { rememberStore, useSession } from "./lib/session";
 import { ApprovalsPage } from "./pages/Approvals";
 import { CustomerDetailPage } from "./pages/CustomerDetail";
 import { CustomersPage } from "./pages/Customers";
+import { ExperimentsPage } from "./pages/Experiments";
 import { Landing } from "./pages/Landing";
 import { LicenseDetailPage } from "./pages/LicenseDetail";
 import { NotFound } from "./pages/NotFound";
@@ -13,6 +14,7 @@ import { OrdersPage } from "./pages/Orders";
 import { RunDetailPage } from "./pages/RunDetail";
 import { RunsPage } from "./pages/Runs";
 import { Shell } from "./pages/Shell";
+import { StorefrontPage } from "./pages/Storefront";
 import { SubscriptionsPage } from "./pages/Subscriptions";
 import { SupportMessagePage, SupportPage } from "./pages/Support";
 
@@ -53,6 +55,8 @@ export function App() {
         <Route path="approvals" element={<ApprovalsPage />} />
         <Route path="runs" element={<RunsPage />} />
         <Route path="runs/:runId" element={<RunDetailPage />} />
+        <Route path="storefront" element={<StorefrontPage />} />
+        <Route path="experiments" element={<ExperimentsPage />} />
         <Route path="*" element={<NotFound />} />
       </Route>
     </Routes>

@@ -15,6 +15,7 @@ import { providerFactory } from "./provider.js";
 import { RunRegistry } from "./runs/registry.js";
 import { staticFallback } from "./static.js";
 import { actionRoutes } from "./routes/actions.js";
+import { experimentRoutes } from "./routes/experiments.js";
 import { runRoutes } from "./routes/runs.js";
 import { publicSessionRoutes, sessionRoutes } from "./routes/session.js";
 import { storeRoutes } from "./routes/store.js";
@@ -123,6 +124,7 @@ export async function buildApp(config: Config, deps: AppDeps): Promise<FastifyIn
     await scoped.register(storeRoutes(ctx));
     await scoped.register(runRoutes(ctx));
     await scoped.register(actionRoutes(ctx));
+    await scoped.register(experimentRoutes(ctx));
   });
   await app.register(mcpRoutes(ctx));
 

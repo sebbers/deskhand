@@ -56,7 +56,13 @@ async function newDemoStore(ctx: AppContext, ip: string) {
     throw new ApiError("rate_limited", "The demo is full right now. Try again later.");
   }
   const expiresAt = new Date(now.getTime() + ctx.config.storeTtlMs);
-  const { storeId } = await seedStore(ctx.db, { asOf: isoDate(now), isDemo: true, expiresAt });
+  const { storeId } = await seedStore(ctx.db, {
+    asOf: isoDate(now),
+    isDemo: true,
+    expiresAt,
+    // D19: the pricing-page experiment with simulated traffic, so the readout has numbers.
+    experiment: true,
+  });
   return { storeId, expiresAt };
 }
 
