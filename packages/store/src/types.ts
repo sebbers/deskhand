@@ -264,6 +264,43 @@ export interface ConversationsTable {
   created_at: DefaultNow;
 }
 
+/** D19 (migrations/0004_experiments.sql). */
+export type ExperimentStatus = "running" | "stopped";
+
+export interface ExperimentsTable {
+  id: Generated<string>;
+  store_id: string;
+  key: string;
+  name: string;
+  description: Generated<string>;
+  surface: string;
+  status: ExperimentStatus;
+  traffic_percent: number;
+  variants: Json;
+  started_at: Date;
+  stopped_at: Date | null;
+}
+
+export interface ExperimentExposuresTable {
+  store_id: string;
+  experiment_id: string;
+  unit_id: string;
+  variant: string;
+  exposed_at: Date;
+  simulated: Generated<boolean>;
+}
+
+export interface ExperimentConversionsTable {
+  store_id: string;
+  experiment_id: string;
+  unit_id: string;
+  variant: string;
+  order_id: string | null;
+  value_cents: number;
+  converted_at: Date;
+  simulated: Generated<boolean>;
+}
+
 export interface DB {
   stores: StoresTable;
   customers: CustomersTable;
@@ -287,4 +324,7 @@ export interface DB {
   sessions: SessionsTable;
   mcp_tokens: McpTokensTable;
   conversations: ConversationsTable;
+  experiments: ExperimentsTable;
+  experiment_exposures: ExperimentExposuresTable;
+  experiment_conversions: ExperimentConversionsTable;
 }
