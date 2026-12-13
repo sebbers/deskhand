@@ -10,10 +10,12 @@ primary_region = "sjc"
 [build]
   dockerfile = "Dockerfile"
 
-[deploy]
-  # Runs once per deploy, before the new version starts, in a temporary machine with the app's
-  # secrets. Uses MIGRATE_DATABASE_URL if set, else DATABASE_URL (it needs a direct connection).
-  release_command = "node --import tsx packages/store/src/migrate.ts"
+# No release_command: Fly's Free plan allows 3 Machines in the organization, and a release
+# command needs a temporary 4th. Migrations run when the server starts instead (MIGRATE_ON_START
+# below), under a Postgres advisory lock, using MIGRATE_DATABASE_URL if set, else DATABASE_URL.
+# With Pay As You Go, restore:
+# [deploy]
+#   release_command = "node --import tsx packages/store/src/migrate.ts"
 
 [env]
   NODE_ENV = "production"
@@ -26,8 +28,8 @@ primary_region = "sjc"
   # address it reports (a client can't set this header; Fly overwrites it).
   TRUST_PROXY = "true"
   CLIENT_IP_HEADER = "fly-client-ip"
-  # The release command above has migrated already, so a waking machine doesn't repeat it.
-  MIGRATE_ON_START = "false"
+  # Migrate on boot (see the note above [env]); already-applied migrations are skipped.
+  MIGRATE_ON_START = "true"
   # One demo store takes about a third of a megabyte; this bounds storage near 100 MB.
   MAX_LIVE_DEMO_STORES = "300"
 
